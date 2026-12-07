@@ -68,6 +68,31 @@ function drawHamsters(hamsters) {
         el.classList.toggle("fainted", h.fainted);
         el.classList.toggle("away", away);
         el.classList.toggle("boosted", Boolean(h.boosted));
+        el.classList.toggle("pouch-open", Boolean(h.pouch_open));
+        el.classList.toggle("dashing", Boolean(h.dashing));
+        el.classList.toggle("slowed", Boolean(h.slowed));
+
+        const badge = el.querySelector(".pouch-badge");
+        if (h.stored > 0 || h.pouch_open) {
+            badge.hidden = false;
+            badge.textContent = String(h.stored || 0);
+        } else {
+            badge.hidden = true;
+        }
+
+        // A fading copy of the cat, left where it is this frame. Next frame the cat
+        // has moved on, so these pile up into a short trail.
+        if (h.dashing) {
+            const ghost = img.cloneNode();
+            ghost.className = "dash-trail";
+            ghost.style.left = el.style.left;
+            ghost.style.top = el.style.top;
+            ghost.style.width = el.style.width;
+            ghost.style.height = el.style.height;
+            world.appendChild(ghost);
+            ghost.addEventListener("animationend", () => ghost.remove());
+            setTimeout(() => ghost.remove(), 400);
+        }
     });
     removeMissing(hamsterEls, seen);
 }
@@ -81,11 +106,20 @@ function makeHamster(h) {
     img.className = "hamster-sprite";
     const name = document.createElement("span");
     name.className = "hamster-name";
-    name.textContent = h.username;   // textContent = safe from XSS
+    name.textContent = displayName(h);   // textContent = safe from XSS
+
+    const badge = document.createElement("span");
+    badge.className = "pouch-badge";
+    badge.hidden = true;
 
     el.appendChild(img);
     el.appendChild(name);
+    el.appendChild(badge);
     return el;
+}
+
+function displayName(player) {
+    return (player.is_bot ? "🤖 " : "") + player.username;
 }
 
 function drawItems(items) {
@@ -144,6 +178,7 @@ function drawHud(state) {
     if (me) {
         document.getElementById("my-hearts").textContent =
             "❤️".repeat(me.hearts) + "🤍".repeat(3 - me.hearts);
+        drawAbilityHud(me);
     }
 
     if (state.status === "countdown") {
@@ -163,6 +198,33 @@ function drawHud(state) {
 let lastStatus = null;
 let lastCountdownNumber = null;
 
+function drawAbilityHud(me) {
+    const hud = document.getElementById("ability-hud");
+    if (!me.ability_name) {
+        hud.hidden = true;
+        return;
+    }
+    hud.hidden = false;
+    document.getElementById("ability-icon").textContent = me.ability_icon || "";
+    document.getElementById("ability-name").textContent = me.ability_name;
+    const abilityBtn = document.getElementById("ability-btn");
+    if (abilityBtn && me.ability_icon) abilityBtn.textContent = me.ability_icon;
+
+    const left = me.cooldown_left || 0;
+    const total = me.cooldown_total || 1;
+    const status = document.getElementById("ability-status");
+    const fill = document.getElementById("ability-meter-fill");
+    if (left <= 0) {
+        status.textContent = "Ready";
+        status.className = "ability-status ready";
+        fill.style.width = "100%";
+    } else {
+        status.textContent = left.toFixed(1) + "s";
+        status.className = "ability-status";
+        fill.style.width = Math.max(0, 100 * (1 - left / total)) + "%";
+    }
+}
+
 function drawScoreboard(hamsters) {
     const board = document.getElementById("scoreboard");
     board.innerHTML = "";
@@ -171,7 +233,7 @@ function drawScoreboard(hamsters) {
         .forEach((h) => {
             const li = document.createElement("li");
             const away = h.connected === false;
-            li.textContent = h.username + (away ? " (away)" : "") + ": " +
+            li.textContent = displayName(h) + (away ? " (away)" : "") + ": " +
                 (h.total_score + h.round_score);
             if (h.id === MY_USER_ID) li.classList.add("me");
             if (away) li.classList.add("away");
@@ -205,13 +267,18 @@ socket.on("game_over", (data) => {
     showOverlay(podiumHtml(data.standings) +
                 '<a class="button" href="' + LOBBY_URL + '">Back to lobby</a>');
     playSound("victory");
+    stopMusic();
     confetti(90);
     setTimeout(() => confetti(60), 1200);
 });
 
 function standingsHtml(standings) {
     return "<ol>" + standings.map((p) =>
-        "<li>" + escapeHtml(p.username) + " - " + p.total_score + "</li>").join("") + "</ol>";
+        "<li>" + escapeName(p) + " - " + p.total_score + "</li>").join("") + "</ol>";
+}
+
+function escapeName(player) {
+    return (player.is_bot ? "🤖 " : "") + escapeHtml(player.username);
 }
 
 function escapeHtml(text) {
@@ -283,7 +350,7 @@ function handleEvents(events, hamsters) {
 
         } else if (e.type === "hit") {
             if (e.fainted) {
-                popup(e.x, "😵 -" + e.lost, "bad big");
+                popup(e.x, e.lost ? "😵 -" + e.lost : "😵", "bad big");
                 if (isMe) {
                     playSound("faint");
                     shake();
@@ -308,8 +375,45 @@ function handleEvents(events, hamsters) {
 
         } else if (e.type === "chicken_missed") {
             showBanner("🍗 The chicken hit the floor... nobody got it!", "", 2000);
+
+        } else if (e.type === "pouch_open") {
+            popup(e.x, "POUCH!", "");
+            playSound("pouch_open");
+
+        } else if (e.type === "store") {
+            popup(e.x, "stored", "");
+
+        } else if (e.type === "pouch_bank") {
+            popup(e.x, "+" + e.points, "big");
+            playSound("pouch_bank");
+
+        } else if (e.type === "pouch_drop") {
+            popup(e.x, "dropped", "bad");
+
+        } else if (e.type === "pounce") {
+            playSound("pounce");
+
+        } else if (e.type === "bark") {
+            popup(e.x, "BARK!", "big");
+            playSound("bark");
+            spawnBarkRing(e.x, e.radius);
+
+        } else if (e.type === "slowed") {
+            playSound("slowed");
         }
     });
+}
+
+function spawnBarkRing(x, radius) {
+    const ring = document.createElement("div");
+    ring.className = "bark-ring";
+    const size = (radius || 140) * 2;
+    ring.style.width = size + "px";
+    ring.style.height = size + "px";
+    ring.style.left = (x - size / 2) + "px";
+    ring.style.top = (FLOOR_Y - size / 2) + "px";
+    world.appendChild(ring);
+    ring.addEventListener("animationend", () => ring.remove());
 }
 
 function myUsername(hamsters) {
@@ -349,7 +453,7 @@ function shake() {
 // ---------- Podium ending ----------
 function podiumHtml(standings) {
     const winner = standings[0];
-    let html = '<div class="podium-title">🏆 ' + escapeHtml(winner.username) + " wins!</div>";
+    let html = '<div class="podium-title">🏆 ' + escapeName(winner) + " wins!</div>";
 
     // 2nd on the left, 1st in the middle, 3rd on the right
     html += '<div class="podium">';
@@ -359,7 +463,7 @@ function podiumHtml(standings) {
         html += '<div class="podium-spot place-' + p.placement + '">' +
             '<img class="podium-sprite" alt="" src="/static/assets/' + p.animal + "/" +
                 p.animal + "_" + p.color + "_" + pose + '.png">' +
-            '<div class="podium-name">' + escapeHtml(p.username) + "</div>" +
+            '<div class="podium-name">' + escapeName(p) + "</div>" +
             '<div class="podium-score">' + p.total_score + " pts</div>" +
             '<div class="podium-block">' + p.placement + "</div>" +
             "</div>";
@@ -370,7 +474,7 @@ function podiumHtml(standings) {
     const rest = standings.slice(3);
     if (rest.length) {
         html += '<ol class="podium-rest" start="4">' + rest.map((p) =>
-            "<li>" + p.placement + ". " + escapeHtml(p.username) + " - " + p.total_score + "</li>"
+            "<li>" + p.placement + ". " + escapeName(p) + " - " + p.total_score + "</li>"
         ).join("") + "</ol>";
     }
     return html;
@@ -409,6 +513,11 @@ const SOUNDS = {
     chicken:    [[523, 0, 0.1, "square"], [659, 0.1, 0.1, "square"],
                  [784, 0.2, 0.1, "square"], [1047, 0.3, 0.3, "square"]],
     round_over: [[659, 0, 0.12, "triangle"], [784, 0.12, 0.12, "triangle"], [988, 0.24, 0.3, "triangle"]],
+    pouch_open: [[494, 0, 0.08, "sine"], [659, 0.09, 0.14, "sine"]],
+    pouch_bank: [[784, 0, 0.08, "triangle"], [988, 0.09, 0.08, "triangle"], [1175, 0.18, 0.18, "triangle"]],
+    pounce:     [[220, 0, 0.06, "triangle", 880], [440, 0.06, 0.12, "sine"]],
+    bark:       [[180, 0, 0.1, "square"], [120, 0.08, 0.16, "triangle"], [90, 0.18, 0.14, "square"]],
+    slowed:     [[392, 0, 0.16, "sine", 196]],
     victory:    [[523, 0, 0.12, "square"], [659, 0.12, 0.12, "square"], [784, 0.24, 0.12, "square"],
                  [1047, 0.36, 0.25, "square"], [784, 0.62, 0.12, "square"], [1047, 0.74, 0.5, "square"]],
 };
@@ -455,6 +564,7 @@ const soundBtn = document.getElementById("sound-btn");
 function updateSoundButton() {
     soundBtn.textContent = muted ? "🔇" : "🔊";
 }
+
 soundBtn.addEventListener("click", () => {
     muted = !muted;
     try {
@@ -463,6 +573,13 @@ soundBtn.addEventListener("click", () => {
         // ignore
     }
     updateSoundButton();
+
+    if (muted) {
+        stopMusic();
+    } else {
+        startMusic();
+    }
+
     soundBtn.blur();   // so the spacebar/arrow keys don't keep "clicking" it
 });
 updateSoundButton();
@@ -470,6 +587,27 @@ updateSoundButton();
 // Unlock sound on the first key press or tap
 document.addEventListener("keydown", getAudio, { once: true });
 document.addEventListener("pointerdown", getAudio, { once: true });
+
+// ---------- Background music ----------
+const bgm = document.getElementById("bgm");
+const MUSIC_VOLUME = 0.15;   // 0 = silent, 1 = full volume. Keep it quiet!
+if (bgm) bgm.volume = MUSIC_VOLUME;
+
+function startMusic() {
+    if (muted || !bgm) return;
+    bgm.play().catch(() => {});   // the browser may block it until the first key press
+}
+
+function stopMusic() {
+    if (!bgm) return;
+    bgm.pause();
+}
+
+// Browsers block sound until the player presses a key or taps, so try now and again then
+startMusic();
+document.addEventListener("keydown", startMusic, { once: true });
+document.addEventListener("pointerdown", startMusic, { once: true });
+
 
 // ---------- Input ----------
 const keys = { left: false, right: false };
@@ -488,7 +626,12 @@ function setKey(direction, pressed) {
 document.addEventListener("keydown", (e) => {
     if (e.key === "ArrowLeft" || e.key === "a" || e.key === "A") setKey("left", true);
     if (e.key === "ArrowRight" || e.key === "d" || e.key === "D") setKey("right", true);
-    if (e.key.startsWith("Arrow")) e.preventDefault();   // don't scroll the page
+    // Space or Shift uses the ability. Ignore the keyboard's auto-repeat.
+    if (e.key === " " || e.code === "Space" || e.key === "Shift") {
+        if (!e.repeat) socket.emit("ability");
+        e.preventDefault();
+    }
+    if (e.key.startsWith("Arrow") || e.key === " ") e.preventDefault();   // don't scroll the page
 });
 
 document.addEventListener("keyup", (e) => {
@@ -508,6 +651,13 @@ window.addEventListener("blur", () => {
     btn.addEventListener("pointerdown", () => setKey(direction, true));
     btn.addEventListener("pointerup", () => setKey(direction, false));
     btn.addEventListener("pointerleave", () => setKey(direction, false));
+});
+
+const abilityBtn = document.getElementById("ability-btn");
+abilityBtn.addEventListener("pointerdown", (e) => {
+    e.preventDefault();
+    socket.emit("ability");
+    abilityBtn.blur();   // so the next Space press doesn't also "click" the button
 });
 
 // ---------- Scale the 800x500 world to fit the screen ----------

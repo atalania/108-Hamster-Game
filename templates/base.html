@@ -7,13 +7,13 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>{% block title %}Hamster Snack Attack{% endblock %}</title>
+    <title>{% block title %}Chow Down Showdown{% endblock %}</title>
     <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
     {% block head %}{% endblock %}
 </head>
 <body>
     <nav class="navbar">
-        <a class="logo" href="{{ url_for('pages.index') }}">🐹 Hamster Snack Attack</a>
+        <a class="logo" href="{{ url_for('pages.index') }}">🐹🐱🐶 Chow Down Showdown</a>
         <div class="nav-links">
             <a href="{{ url_for('pages.leaderboard') }}">Leaderboard</a>
             {% if current_user.is_authenticated %}

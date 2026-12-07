@@ -2,11 +2,11 @@
      pages.py passes in "stats". Animal and color are picked in the lobby. -->
 {% extends "base.html" %}
 
-{% block title %}{{ current_user.username }} - Hamster Snack Attack{% endblock %}
+{% block title %}{{ current_user.username }} - Chow Down Showdown{% endblock %}
 
 {% block content %}
 <section class="card">
-    <h1>🐹 {{ current_user.username }}</h1>
+    <h1>🐾 {{ current_user.username }}</h1>
 
     <div class="stats">
         <div class="stat"><span>{{ stats.games_played }}</span>Games played</div>

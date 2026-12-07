@@ -9,6 +9,9 @@
 .hud {
     display: flex;
     justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
     font-size: 1.2em;
     font-weight: bold;
 }
@@ -44,6 +47,43 @@
     display: flex;
     align-items: center;
     gap: 10px;
+}
+
+/* Ability name + cooldown, sitting next to the hearts */
+.ability-hud {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.85em;
+}
+
+.ability-hud[hidden] {
+    display: none;
+}
+
+.ability-meter {
+    width: 54px;
+    height: 8px;
+    border-radius: 999px;
+    background: #e9d8c0;
+    overflow: hidden;
+}
+
+#ability-meter-fill {
+    display: block;
+    height: 100%;
+    width: 0;
+    background: #7fd1ae;
+}
+
+.ability-status {
+    min-width: 2.6em;
+    font-variant-numeric: tabular-nums;
+    color: #8c7563;
+}
+
+.ability-status.ready {
+    color: #2e8b57;
 }
 
 .sound-btn {
@@ -164,6 +204,10 @@
     height: 100%;
 }
 
+.hamster-sprite {
+    transition: transform 0.12s ease-out;
+}
+
 /* Mark your own animal with a little arrow above its head */
 .hamster.me::before {
     content: "▼";
@@ -242,6 +286,65 @@
 
 .hamster.boosted .hamster-sprite {
     filter: drop-shadow(0 0 8px #ffd34d) drop-shadow(0 0 3px #fff3a0);
+}
+
+/* Cheek pouch is open: a little puff, plus a badge for how many snacks are stored */
+.hamster.pouch-open .hamster-sprite {
+    transform: scale(1.08, 1.16);
+    transform-origin: 50% 75%;
+}
+
+.pouch-badge {
+    position: absolute;
+    top: -16px;
+    right: -4px;
+    min-width: 16px;
+    padding: 0 4px;
+    border-radius: 999px;
+    background: #ffd34d;
+    color: #7a4b2a;
+    font-size: 12px;
+    font-weight: bold;
+    text-align: center;
+    z-index: 2;
+}
+
+.pouch-badge[hidden] {
+    display: none;
+}
+
+/* Bark slows you down. The outline stays visible even with the chicken glow. */
+.hamster.slowed {
+    outline: 2px dashed #7fb3ff;
+    outline-offset: 2px;
+}
+
+/* Cat pounce: a short ghost of the sprite left behind */
+.dash-trail {
+    position: absolute;
+    opacity: 0.45;
+    pointer-events: none;
+    z-index: 4;
+    animation: trail-fade 0.25s linear forwards;
+}
+
+@keyframes trail-fade {
+    to { opacity: 0; transform: scale(0.92); }
+}
+
+/* Dog bark: a ring that grows out to the server's radius */
+.bark-ring {
+    position: absolute;
+    border: 4px solid rgba(255, 211, 77, 0.95);
+    border-radius: 50%;
+    pointer-events: none;
+    z-index: 6;
+    animation: bark-ring 0.55s ease-out forwards;
+}
+
+@keyframes bark-ring {
+    from { transform: scale(0.15); opacity: 0.95; }
+    to { transform: scale(1); opacity: 0; }
 }
 
 /* ----- Banners ("Grandpa's sneaking snacks!") ----- */

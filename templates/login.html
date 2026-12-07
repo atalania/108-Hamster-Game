@@ -2,11 +2,11 @@
      Keep the field names "username" and "password" - auth.py reads those! -->
 {% extends "base.html" %}
 
-{% block title %}Log in - Hamster Snack Attack{% endblock %}
+{% block title %}Log in - Chow Down Showdown{% endblock %}
 
 {% block content %}
 <section class="card form-card">
-    <h1>Welcome back! 🐹</h1>
+    <h1>Welcome back! 🐹🐱🐶</h1>
     <form action="{{ url_for('auth.login') }}" method="post">
         <label for="username">Username</label>
         <input type="text" id="username" name="username" required>

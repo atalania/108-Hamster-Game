@@ -52,7 +52,8 @@ def on_disconnect(reason=None):
 def _remove_from_room(room, user_id):
     room.remove_player(user_id)
     user_rooms.pop(user_id, None)
-    if not room.players:
+    # Bots don't keep a lobby open after the last human leaves.
+    if room.human_count() == 0:
         rooms.pop(room.code, None)
     else:
         emit("room_update", room.lobby_dict(), to=room.code)
@@ -180,6 +181,20 @@ def on_join_game(data):
         emit("game_joined", {"you": current_user.id})
 
 
+@socketio.on("ability")
+def on_ability(data=None):
+    # The browser only says "I pressed the ability button". The server decides
+    # whether it actually fires (cooldown, faint, not playing, and so on).
+    with rooms_lock:
+        room = rooms.get(user_rooms.get(current_user.id))
+        if room is None:
+            return
+        hamster = room.players.get(current_user.id)
+        if hamster is None or not hamster.connected or hamster.is_bot:
+            return
+        room.request_ability(current_user.id)
+
+
 @socketio.on("input")
 def on_input(data):
     # data looks like {"left": true, "right": false}
@@ -220,7 +235,7 @@ def game_loop(app, code):
                     if user_rooms.get(user_id) == code:
                         user_rooms.pop(user_id, None)
             elif event == "abandoned":
-                # Every player left. Nothing to save; just stop the loop.
+                # Every human left (bots don't keep the match going). Nothing to save.
                 rooms.pop(code, None)
 
         socketio.emit("state", state, to=code)

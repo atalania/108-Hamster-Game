@@ -31,7 +31,23 @@ document.getElementById("leave-btn").addEventListener("click", () => {
     showNoRoom();
 });
 
-const ANIMAL_EMOJI = { hamster: "🐹", cat: "🐱", dog: "🐶" };
+const ANIMALS_INFO = {
+    hamster: {
+        emoji: "🐹",
+        ability: "Cheek Pouch",
+        how: "Opens your cheeks for a few seconds. Snacks you catch are stored (up to 3), then scored with a bonus point each. You move slower while they're stored.",
+    },
+    cat: {
+        emoji: "🐱",
+        ability: "Pounce",
+        how: "Dashes the way you're facing, with a wider mouth. You can't move for a moment after you land, and a chubbier cat doesn't jump as far.",
+    },
+    dog: {
+        emoji: "🐶",
+        ability: "Bark",
+        how: "Slows nearby animals and tugs falling snacks toward you. You pause briefly after the bark.",
+    },
+};
 
 document.getElementById("confirm-character-btn").addEventListener("click", () => {
     const mine = myPlayer();
@@ -58,15 +74,22 @@ socket.on("room_update", (room) => {
     renderCharacterPicker(room);
 
     currentSettings = room.settings;
+    const botCount = room.settings.bots || 0;
+    const botText = botCount === 0
+        ? "no bots"
+        : botCount + " " + room.settings.bot_difficulty + " bot" + (botCount === 1 ? "" : "s");
     document.getElementById("settings-text").textContent =
         room.settings.rounds + " rounds · up to " + room.settings.max_players + " players · " +
         room.settings.round_seconds + "s rounds · " +
         room.settings.countdown_seconds + "s countdown · " +
         room.settings.break_seconds + "s break · " +
-        room.settings.faint_seconds + "s faint";
+        room.settings.faint_seconds + "s faint · " +
+        botText;
 
     const amHost = room.host_id === MY_USER_ID;
-    const allReady = room.players.length > 0 && room.players.every((player) => player.confirmed);
+    // Bots are always confirmed. Only humans have to lock in a character.
+    const humans = room.players.filter((player) => !player.is_bot);
+    const allReady = humans.length > 0 && humans.every((player) => player.confirmed);
     document.getElementById("start-btn").classList.toggle("hidden", !amHost);
     document.getElementById("start-btn").disabled = !allReady;
     document.getElementById("ready-hint").classList.toggle("hidden", !amHost || allReady);
@@ -75,7 +98,7 @@ socket.on("room_update", (room) => {
     if (amHost) fillTimeSettings(room.settings);
 });
 
-["round-seconds", "countdown-seconds", "break-seconds", "faint-seconds"].forEach((id) => {
+["round-seconds", "countdown-seconds", "break-seconds", "faint-seconds", "bots", "bot-difficulty"].forEach((id) => {
     document.getElementById(id).addEventListener("change", sendTimeSettings);
 });
 
@@ -99,8 +122,10 @@ function myPlayer() {
 
 function comboTaken(animal, color) {
     if (!currentRoom || !animal || !color) return false;
+    // A bot will give the combo up if you confirm it, so it isn't "taken".
     return currentRoom.players.some((player) =>
-        player.id !== MY_USER_ID && player.confirmed && player.animal === animal && player.color === color
+        player.id !== MY_USER_ID && !player.is_bot && player.confirmed &&
+        player.animal === animal && player.color === color
     );
 }
 
@@ -124,7 +149,9 @@ function renderPlayers(room) {
         }
 
         const name = document.createElement("span");
-        name.textContent = player.username + (player.id === room.host_id ? " 👑" : "");
+        const tag = player.is_bot ? "🤖 " : "";
+        const crown = player.id === room.host_id ? " 👑" : "";
+        name.textContent = tag + player.username + crown;
 
         const status = document.createElement("span");
         status.className = "player-status";
@@ -153,13 +180,22 @@ function renderCharacterPicker(room) {
     ANIMALS.forEach((name) => {
         const button = document.createElement("button");
         button.type = "button";
+        const info = ANIMALS_INFO[name] || { emoji: "🐾", ability: "Ability", how: "" };
         button.className = "animal-option" + (name === animal ? " selected" : "");
         button.disabled = locked;
         const emoji = document.createElement("span");
-        emoji.textContent = ANIMAL_EMOJI[name] || "🐾";
+        emoji.className = "animal-emoji";
+        emoji.textContent = info.emoji;
         const label = document.createElement("span");
+        label.className = "animal-name";
         label.textContent = name;
-        button.append(emoji, label);
+        const ability = document.createElement("span");
+        ability.className = "ability-name";
+        ability.textContent = info.ability;
+        const how = document.createElement("span");
+        how.className = "ability-how";
+        how.textContent = info.how;
+        button.append(emoji, label, ability, how);
         button.addEventListener("click", () => {
             socket.emit("select_character", { animal: name, color: color, confirm: false });
         });
@@ -220,6 +256,8 @@ function fillTimeSettings(settings) {
     document.getElementById("countdown-seconds").value = settings.countdown_seconds;
     document.getElementById("break-seconds").value = settings.break_seconds;
     document.getElementById("faint-seconds").value = settings.faint_seconds;
+    document.getElementById("bots").value = settings.bots || 0;
+    document.getElementById("bot-difficulty").value = settings.bot_difficulty || "normal";
     fillingTimeSettings = false;
 }
 
@@ -232,6 +270,8 @@ function sendTimeSettings() {
         countdown_seconds: Number(document.getElementById("countdown-seconds").value),
         break_seconds: Number(document.getElementById("break-seconds").value),
         faint_seconds: Number(document.getElementById("faint-seconds").value),
+        bots: Number(document.getElementById("bots").value),
+        bot_difficulty: document.getElementById("bot-difficulty").value,
     });
 }
 

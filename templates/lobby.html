@@ -3,7 +3,7 @@
      so we can test the game. Teammate B: make it pretty and add the host settings. -->
 {% extends "base.html" %}
 
-{% block title %}Lobby - Hamster Snack Attack{% endblock %}
+{% block title %}Lobby - Chow Down Showdown{% endblock %}
 
 {% block content %}
 <!-- Shown when you're NOT in a room yet -->
@@ -11,7 +11,7 @@
     <h1>Lobby</h1>
     <button class="button" id="create-btn">Create a room</button>
     <div class="join-row">
-        <input type="text" id="code-input" placeholder="Room code (e.g. HAM42)" maxlength="5">
+        <input type="text" id="code-input" placeholder="Room code (e.g. ABC42)" maxlength="5">
         <button class="button secondary" id="join-btn">Join</button>
     </div>
 </section>
@@ -25,8 +25,9 @@
     <ul id="player-list"></ul>
 
     <h2>Your animal</h2>
-    <p>Pick a hamster, cat, or dog and a color. Confirming locks that pair so nobody else can take the same animal in that color. The same color is still open on a different animal.</p>
+    <p>Pick a hamster, cat, or dog and a color. Each animal has its own ability. Confirming locks that pair so nobody else can take the same animal in that color. The same color is still open on a different animal.</p>
     <div id="animal-picker" class="animal-picker"></div>
+    <p class="ability-controls">In a match, use your ability with <strong>Space</strong> or <strong>Shift</strong>, or tap the ability button, once the meter says Ready. Arrow keys or A and D move you left and right.</p>
     <h2>Color</h2>
     <div id="color-picker" class="color-picker"></div>
     <div id="character-preview" class="character-preview hidden">
@@ -51,7 +52,17 @@
         <label>Faint time (seconds)
             <input type="number" id="faint-seconds" min="1" max="15" step="1">
         </label>
-        <small>The first countdown stays at least 5 seconds so the game page can load.</small>
+        <label>Bots
+            <input type="number" id="bots" min="0" max="3" step="1">
+        </label>
+        <label>Bot difficulty
+            <select id="bot-difficulty">
+                <option value="easy">Easy</option>
+                <option value="normal">Normal</option>
+                <option value="hard">Hard</option>
+            </select>
+        </label>
+        <small>The first countdown stays at least 5 seconds so the game page can load. Humans and bots together can't be more than the max players.</small>
     </div>
     <!-- TODO (Teammate B): host-only controls for rounds (1-5) and max players (2-4)
          that send: socket.emit("update_settings", {rounds: ..., max_players: ...}) -->

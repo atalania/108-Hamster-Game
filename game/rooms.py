@@ -52,6 +52,61 @@ GRANDPA_MARGIN = 70        # keep him this far from the side walls
 BOOST_SECONDS = 4
 BOOST_MULTIPLIER = 1.5
 
+# ---------- Abilities ----------
+# Each animal has one ability. Cooldowns and these effects all reset every round.
+# Hamster "Cheek Pouch": store good catches, then bank them with a bonus.
+POUCH_COOLDOWN = 8
+POUCH_OPEN_SECONDS = 4
+POUCH_MAX_STORED = 3
+POUCH_BONUS_POINTS = 1          # extra point per stored item when the pouch closes
+POUCH_SPEED_PENALTY = 0.10      # -10% move speed per stored item while the pouch is open
+
+# Cat "Pounce": a short dash. Chubbier cats don't jump as far.
+POUNCE_COOLDOWN = 6
+POUNCE_DISTANCE = 160           # units traveled at the skinniest width
+POUNCE_MIN_DISTANCE = 80        # units traveled at max width
+POUNCE_DURATION = 0.25
+POUNCE_CATCH_BONUS = 10         # catch zone is this many units wider during the dash
+POUNCE_LAND_LOCK = 0.4          # can't move for this long after the dash lands
+
+# Dog "Bark": a slow (never a full freeze) plus a tug on nearby food.
+BARK_COOLDOWN = 9
+BARK_RADIUS = 140
+BARK_RADIUS_DUEL = 180          # a bit wider when only two animals are in the match
+BARK_SLOW_SECONDS = 1.2
+BARK_SLOW_MULTIPLIER = 0.5      # 50% speed — a slow, not a stun
+BARK_NUDGE = 40                 # how far a good item is tugged toward the dog
+BARK_LOCK = 0.3                 # the dog can't move for this long after barking
+
+# Shown in the HUD. cooldown must match the constants above.
+ABILITIES = {
+    "hamster": {"name": "Cheek Pouch", "icon": "👛", "cooldown": POUCH_COOLDOWN},
+    "cat": {"name": "Pounce", "icon": "💨", "cooldown": POUNCE_COOLDOWN},
+    "dog": {"name": "Bark", "icon": "📣", "cooldown": BARK_COOLDOWN},
+}
+
+# ---------- Bots ----------
+MAX_BOTS = 3
+BOT_DIFFICULTIES = ("easy", "normal", "hard")
+BOT_NAMES = ("Bot Biscuit", "Bot Mochi", "Bot Peanut", "Bot Waffles")
+# think_every: seconds between decisions (the bot keeps steering toward the
+# chosen target every tick, so it doesn't run past the snack).
+# ignore_bad: chance to not notice a dangerous item this decision.
+# ability_chance: chance to actually use the ability when the moment is good.
+# aim_error: how many units off the bot's idea of the landing spot can be.
+BOT_TUNING = {
+    "easy":   {"think_every": 0.5,  "ignore_bad": 0.40, "ability_chance": 0.25, "aim_error": 40},
+    "normal": {"think_every": 0.25, "ignore_bad": 0.15, "ability_chance": 0.60, "aim_error": 20},
+    "hard":   {"think_every": 0.1,  "ignore_bad": 0.0,  "ability_chance": 1.0,  "aim_error": 5},
+}
+BOT_STEER_DEADZONE = 8          # close enough to a snack: stop, so the bot doesn't jitter
+BOT_REACH_SLACK = 0.05          # seconds of wiggle room when judging "can I get there?"
+BOT_DODGE_MARGIN = 0.35         # start dodging this early, so there's time to step aside
+BOT_DODGE_CLEAR = 6             # extra units past the catch zone before a dodge counts as done
+BOT_RISK_POINTS = 10            # golden seed / chicken are worth eating a risky landing
+BOT_PRIZE_BONUS = 2             # score multiplier so those two get picked first
+BOT_UNREACHABLE_FACTOR = 0.15   # still considered, but only if nothing else is catchable
+
 # name -> points, whether it's bad, and how often it spawns (higher = more often)
 ITEM_TYPES = {
     "seed":        {"points": 1,  "bad": False, "weight": 50},
@@ -73,6 +128,7 @@ SETTING_LIMITS = {
     "countdown_seconds": (1, 20, "Countdown must be 1-20 seconds."),
     "break_seconds": (0, 30, "The break must be 0-30 seconds."),
     "faint_seconds": (1, 15, "Faint time must be 1-15 seconds."),
+    "bots": (0, MAX_BOTS, "Bots must be 0-3."),
 }
 
 DEFAULT_SETTINGS = {
@@ -82,6 +138,8 @@ DEFAULT_SETTINGS = {
     "countdown_seconds": COUNTDOWN_SECONDS,
     "break_seconds": BREAK_SECONDS,
     "faint_seconds": FAINT_SECONDS,
+    "bots": 0,
+    "bot_difficulty": "normal",
 }
 
 # ---------- All the rooms that exist right now ----------
@@ -100,11 +158,12 @@ def make_room_code():
 
 
 class Hamster:
-    def __init__(self, user_id, username, color=None, animal=None):
+    def __init__(self, user_id, username, color=None, animal=None, is_bot=False):
         self.user_id = user_id
         self.username = username
         self.color = color
         self.animal = animal
+        self.is_bot = is_bot
         self.confirmed = False          # lobby pick is locked in
         self.last_catch_at = -10       # when they last caught something
         self.last_hit_at = -10         # when they last got hit
@@ -113,12 +172,20 @@ class Hamster:
         self.disconnected_at = None    # time.time() when they dropped, or None
         self.moving_left = False
         self.moving_right = False
+        self.facing = 1                # 1 = right, -1 = left. Pounce uses the last direction.
 
         # Stats for the whole match
         self.total_score = 0
         self.food_caught = 0
         self.hits_taken = 0
         self.best_round_score = 0
+
+        # Bot brain. Humans leave these alone.
+        self.bot_next_think = 0
+        self.bot_target_id = None
+        self.bot_mode = "idle"         # "chase", "dodge", or "idle"
+        self.bot_threat_x = None
+        self.bot_item_error = {}       # item id -> how far off this bot thinks it will land
 
         self.reset_for_round(0, 1)
 
@@ -130,6 +197,26 @@ class Hamster:
         self.round_score = 0
         self.fainted_until = 0
         self.boost_until = 0
+        self.moving_left = False
+        self.moving_right = False
+        self.facing = 1
+        # Abilities start ready, and nothing carries over from the last round.
+        self.ability_ready_at = 0
+        self.move_lock_until = 0
+        self.pouch_open_until = 0
+        self.stored = []               # item types sitting in an open cheek pouch
+        self.protected_score = 0       # pouch points already banked; faint can't take these
+        self.dash_until = 0
+        self.dash_dir = 1
+        self.dash_speed = 0
+        self.dash_remaining = 0
+        self.dash_grace_until = 0      # the landing tick still counts as "in the dash" for catches
+        self.slow_until = 0
+        self.bot_next_think = 0
+        self.bot_target_id = None
+        self.bot_mode = "idle"
+        self.bot_threat_x = None
+        self.bot_item_error = {}
 
     def is_fainted(self, now):
         return now < self.fainted_until
@@ -137,18 +224,75 @@ class Hamster:
     def is_boosted(self, now):
         return now < self.boost_until
 
+    def pouch_is_open(self, now):
+        return now < self.pouch_open_until
+
+    def is_slowed(self, now):
+        return now < self.slow_until
+
+    def is_dashing(self, now):
+        # dash_grace_until keeps the wider catch zone for the tick the dash ends.
+        if self.dash_remaining > 0 and now < self.dash_until:
+            return True
+        return self.dash_grace_until > 0 and now <= self.dash_grace_until
+
     def speed(self, now):
         # The chubbier you are, the slower you go (grandpa's chicken speeds you up)
         chubbiness = (self.width - BASE_WIDTH) / (MAX_WIDTH - BASE_WIDTH)
         speed = BASE_SPEED - (BASE_SPEED - MIN_SPEED) * chubbiness
         if self.is_boosted(now):
             speed *= BOOST_MULTIPLIER
+        if self.is_slowed(now):
+            speed *= BARK_SLOW_MULTIPLIER
+        # Cheek pouch: each stored snack weighs the hamster down, but only while it's open.
+        if self.pouch_is_open(now) and self.stored:
+            speed *= max(0.1, 1 - POUCH_SPEED_PENALTY * len(self.stored))
         return speed
 
+    def pounce_distance(self):
+        span = MAX_WIDTH - BASE_WIDTH
+        chubbiness = 0 if span <= 0 else (self.width - BASE_WIDTH) / span
+        chubbiness = max(0.0, min(1.0, chubbiness))
+        return POUNCE_DISTANCE - (POUNCE_DISTANCE - POUNCE_MIN_DISTANCE) * chubbiness
+
+    def catch_reach(self, now):
+        # Half the body, plus a quarter of the item, plus a bonus while pouncing.
+        extra = POUNCE_CATCH_BONUS if self.is_dashing(now) else 0
+        return self.width / 2 + ITEM_SIZE / 4 + extra
+
     def update(self, dt, now):
+        # Remember the last direction even during a dash or a lock, for the next pounce.
+        if self.moving_left and not self.moving_right:
+            self.facing = -1
+        elif self.moving_right and not self.moving_left:
+            self.facing = 1
+
         # A player who left isn't steering this hamster (and can't catch).
+        # If their dash already ran out, drop it quietly so coming back doesn't
+        # add a brand-new landing lock.
         if self.is_fainted(now) or not self.connected:
+            if self.dash_remaining > 0 and now >= self.dash_until:
+                self.dash_remaining = 0
+                self.dash_until = 0
+                self.dash_speed = 0
             return
+
+        if self.dash_remaining > 0 and self.dash_until > 0:
+            # Time's up: cover whatever distance is left, then land.
+            step = self.dash_remaining if now >= self.dash_until else min(self.dash_remaining, self.dash_speed * dt)
+            self.x += self.dash_dir * step
+            self.dash_remaining -= step
+            half = self.width / 2
+            self.x = max(half, min(WORLD_WIDTH - half, self.x))
+            at_wall = ((self.dash_dir < 0 and self.x <= half) or
+                       (self.dash_dir > 0 and self.x >= WORLD_WIDTH - half))
+            if self.dash_remaining <= 0.001 or at_wall or now >= self.dash_until:
+                self._finish_dash(now)
+            return
+
+        if now < self.move_lock_until:
+            return
+
         direction = 0
         if self.moving_left:
             direction -= 1
@@ -159,6 +303,20 @@ class Hamster:
         half = self.width / 2
         self.x = max(half, min(WORLD_WIDTH - half, self.x))
 
+    def _finish_dash(self, now):
+        self.dash_remaining = 0
+        self.dash_until = 0
+        self.dash_speed = 0
+        self.dash_grace_until = now
+        self.move_lock_until = now + POUNCE_LAND_LOCK
+
+    def cancel_dash(self):
+        # A bark knocks the cat out of the dash. That isn't a landing, so no lock.
+        self.dash_remaining = 0
+        self.dash_until = 0
+        self.dash_speed = 0
+        self.dash_grace_until = 0
+
     def catch(self, item_type, now):
         self.last_catch_at = now
         self.round_score += ITEM_TYPES[item_type]["points"]
@@ -167,15 +325,122 @@ class Hamster:
         if item_type == "chicken":
             self.boost_until = now + BOOST_SECONDS
 
+    def try_store(self, item_type, now):
+        """Cheek Pouch: hold a good item instead of scoring it. Returns True if it was stored."""
+        if self.animal != "hamster" or not self.pouch_is_open(now):
+            return False
+        if len(self.stored) >= POUCH_MAX_STORED:
+            return False
+        self.stored.append(item_type)
+        self.last_catch_at = now
+        self.food_caught += 1
+        self.width = min(MAX_WIDTH, self.width + GROW_PER_CATCH)
+        if item_type == "chicken":
+            self.boost_until = now + BOOST_SECONDS
+        return True
+
+    def bank_pouch(self):
+        """Turn stored snacks into points. Returns (count, points) or (0, 0)."""
+        if not self.stored:
+            self.pouch_open_until = 0
+            return 0, 0
+        points = 0
+        for item_type in self.stored:
+            points += ITEM_TYPES[item_type]["points"] + POUCH_BONUS_POINTS
+        count = len(self.stored)
+        self.stored = []
+        self.pouch_open_until = 0
+        self.round_score += points
+        # These points stay safe from the faint penalty for the rest of the round.
+        self.protected_score += points
+        return count, points
+
     def get_hit(self, now, faint_seconds=FAINT_SECONDS):
         self.last_hit_at = now
         self.hits_taken += 1
         self.hearts -= 1
         if self.hearts <= 0:
-            # Faint! Drop some points, then come back with full hearts
+            # Faint! Drop some points, then come back with full hearts.
+            # Points that came out of the cheek pouch are protected.
             self.fainted_until = now + faint_seconds
-            self.round_score = max(0, self.round_score - FAINT_PENALTY)
+            unprotected = max(0, self.round_score - self.protected_score)
+            self.round_score -= min(FAINT_PENALTY, unprotected)
             self.hearts = START_HEARTS
+
+    def use_ability(self, now, room):
+        """Try to use this animal's ability. Returns True if it actually fired."""
+        if room.status != "playing":
+            return False
+        if self.is_fainted(now) or not self.connected or not self.animal:
+            return False
+        if now < self.ability_ready_at:
+            return False
+        if self.animal == "hamster":
+            return self._use_pouch(now, room)
+        if self.animal == "cat":
+            return self._use_pounce(now, room)
+        if self.animal == "dog":
+            return self._use_bark(now, room)
+        return False
+
+    def _use_pouch(self, now, room):
+        self.ability_ready_at = now + POUCH_COOLDOWN
+        self.pouch_open_until = now + POUCH_OPEN_SECONDS
+        room.events.append({
+            "type": "pouch_open", "id": self.user_id, "x": round(self.x, 1),
+        })
+        return True
+
+    def _use_pounce(self, now, room):
+        self.ability_ready_at = now + POUNCE_COOLDOWN
+        distance = self.pounce_distance()
+        self.dash_until = now + POUNCE_DURATION
+        self.dash_dir = self.facing if self.facing in (-1, 1) else 1
+        self.dash_speed = distance / POUNCE_DURATION
+        self.dash_remaining = distance
+        self.dash_grace_until = 0
+        room.events.append({
+            "type": "pounce", "id": self.user_id, "x": round(self.x, 1), "dir": self.dash_dir,
+        })
+        return True
+
+    def _use_bark(self, now, room):
+        self.ability_ready_at = now + BARK_COOLDOWN
+        self.move_lock_until = now + BARK_LOCK
+        # One opponent is a long way off in an 800-wide kitchen, so duels bark a bit wider.
+        radius = BARK_RADIUS_DUEL if len(room.players) <= 2 else BARK_RADIUS
+        room.events.append({
+            "type": "bark", "id": self.user_id, "x": round(self.x, 1), "radius": radius,
+        })
+        for other in room.players.values():
+            if other.user_id == self.user_id:
+                continue
+            if abs(other.x - self.x) > radius:
+                continue
+            other.slow_until = now + BARK_SLOW_SECONDS
+            room.events.append({
+                "type": "slowed", "id": other.user_id, "x": round(other.x, 1),
+            })
+            # Bark pops one snack out of an open cheek pouch...
+            if other.pouch_is_open(now) and other.stored:
+                other.stored.pop()
+                room.events.append({
+                    "type": "pouch_drop", "id": other.user_id, "x": round(other.x, 1),
+                })
+            # ...and knocks a pouncing cat out of its dash.
+            if other.is_dashing(now):
+                other.cancel_dash()
+        for item in room.items:
+            if ITEM_TYPES[item.type]["bad"] or item.y >= FLOOR_Y:
+                continue
+            if abs(item.x - self.x) > radius:
+                continue
+            if item.x < self.x:
+                item.x = min(self.x, item.x + BARK_NUDGE)
+            elif item.x > self.x:
+                item.x = max(self.x, item.x - BARK_NUDGE)
+            item.x = max(ITEM_SIZE, min(WORLD_WIDTH - ITEM_SIZE, item.x))
+        return True
 
     def pose(self, now):
         if self.is_fainted(now):
@@ -187,6 +452,8 @@ class Hamster:
         return "idle"
         
     def to_dict(self, now):
+        ability = ABILITIES.get(self.animal)
+        cooldown_left = max(0.0, self.ability_ready_at - now)
         return {
             "id": self.user_id,
             "username": self.username,
@@ -201,6 +468,16 @@ class Hamster:
             "animal": self.animal,
             "pose": self.pose(now),
             "boosted": self.is_boosted(now),
+            "is_bot": self.is_bot,
+            "facing": self.facing,
+            "pouch_open": self.pouch_is_open(now),
+            "stored": len(self.stored),
+            "dashing": self.is_dashing(now),
+            "slowed": self.is_slowed(now),
+            "ability_name": ability["name"] if ability else "",
+            "ability_icon": ability["icon"] if ability else "",
+            "cooldown_left": round(cooldown_left, 2),
+            "cooldown_total": ability["cooldown"] if ability else 0,
         }
 
 
@@ -234,6 +511,7 @@ class Room:
         self.next_item_id = 1
         self.next_spawn_at = 0
         self.departed = []   # usernames removed this tick because they left the match
+        self.ability_requests = []   # user ids who pressed the ability button since the last tick
 
         # Things that happened this tick (catches, hits, grandpa...). The browser
         # uses these for score popups, banners, and sounds.
@@ -248,11 +526,18 @@ class Room:
         self.chicken_dropped = False
 
     # ---------- Lobby ----------
+    def human_count(self):
+        return sum(1 for h in self.players.values() if not h.is_bot)
+
     def is_full(self):
-        return len(self.players) >= self.settings["max_players"]
+        # A joining human can take a bot's spot, so only real players fill the room.
+        return self.human_count() >= self.settings["max_players"]
 
     def add_player(self, user):
         # Animal and color are chosen in the lobby, not copied from the profile.
+        if len(self.players) >= self.settings["max_players"]:
+            if not self._remove_one_bot():
+                return
         self.players[user.id] = Hamster(user.id, user.username)
 
     def set_character(self, user_id, animal, color, confirm):
@@ -274,11 +559,13 @@ class Room:
         if confirm:
             if not animal or not color:
                 return "Pick an animal and a color first."
-            if self._combo_taken(user_id, animal, color):
+            # Bots don't block a human. If a human takes the bot's combo, the bot re-picks.
+            if self._combo_taken(user_id, animal, color, ignore_bots=True):
                 return "That " + color + " " + animal + " is already taken."
             hamster.animal = animal
             hamster.color = color
             hamster.confirmed = True
+            self._repick_bots_with_combo(animal, color)
             return None
 
         hamster.animal = animal
@@ -297,24 +584,29 @@ class Room:
             return False
         return value
 
-    def _combo_taken(self, user_id, animal, color):
+    def _combo_taken(self, user_id, animal, color, ignore_bots=False):
         for other in self.players.values():
             if other.user_id == user_id or not other.confirmed:
+                continue
+            if ignore_bots and other.is_bot:
                 continue
             if other.animal == animal and other.color == color:
                 return True
         return False
 
     def all_confirmed(self):
-        return bool(self.players) and all(
-            h.confirmed and h.animal and h.color for h in self.players.values()
-        )
+        # Bots are always confirmed, but they don't count. A human still has to lock in.
+        humans = [h for h in self.players.values() if not h.is_bot]
+        return bool(humans) and all(h.confirmed and h.animal and h.color for h in humans)
 
     def remove_player(self, user_id):
         self.players.pop(user_id, None)
-        if self.host_id == user_id and self.players:
-            # Pass the host to whoever is left
-            self.host_id = next(iter(self.players))
+        if self.host_id == user_id:
+            # Pass the host to a human. A bot never hosts.
+            for hamster in self.players.values():
+                if not hamster.is_bot:
+                    self.host_id = hamster.user_id
+                    break
 
     def apply_settings(self, data):
         """Apply a host's lobby changes. Returns an error message, or None."""
@@ -330,10 +622,24 @@ class Room:
             if not low <= value <= high:
                 return message
             updates[key] = value
-        max_players = updates.get("max_players", self.settings["max_players"])
-        if max_players < len(self.players):
+        if "bot_difficulty" in data:
+            value = data["bot_difficulty"]
+            if not isinstance(value, str):
+                return "Those settings don't look right."
+            value = value.strip().lower()
+            if value not in BOT_DIFFICULTIES:
+                return "Bot difficulty must be easy, normal, or hard."
+            updates["bot_difficulty"] = value
+
+        new_settings = dict(self.settings)
+        new_settings.update(updates)
+        humans = self.human_count()
+        if new_settings["max_players"] < humans:
             return "There are already more players than that!"
+        if humans + new_settings["bots"] > new_settings["max_players"]:
+            return "Humans plus bots can't be more than the max players."
         self.settings.update(updates)
+        self._sync_bots()
         return None
 
     def opening_countdown(self):
@@ -351,6 +657,7 @@ class Room:
                 "color": h.color,
                 "hamster_color": h.color,
                 "confirmed": h.confirmed,
+                "is_bot": h.is_bot,
             } for h in self.players.values()],
             "settings": self.settings,
         }
@@ -371,7 +678,7 @@ class Room:
     def mark_disconnected(self, user_id, now, socket_id):
         """The browser dropped. Ignore a stale tab if a newer one already joined."""
         hamster = self.players.get(user_id)
-        if hamster is None:
+        if hamster is None or hamster.is_bot:
             return False
         if hamster.socket_id and socket_id and hamster.socket_id != socket_id:
             return False
@@ -392,7 +699,7 @@ class Room:
     def _drop_leavers(self, now):
         """Remove hamsters whose player didn't come back within the grace period."""
         for user_id, hamster in list(self.players.items()):
-            if hamster.disconnected_at is None:
+            if hamster.is_bot or hamster.disconnected_at is None:
                 continue
             if now - hamster.disconnected_at < DISCONNECT_GRACE_SECONDS:
                 continue
@@ -407,8 +714,10 @@ class Room:
         self.departed = []
         self.events = []
         self._drop_leavers(now)
-        # Everyone closed the game. Stop the match instead of playing on empty.
-        if not self.players:
+        # Presses from the browser. use_ability itself ignores anything outside "playing".
+        self._apply_ability_requests(now)
+        # Every human left. Bots don't keep a match alive on their own.
+        if self.human_count() == 0:
             self.status = "over"
             return "abandoned"
 
@@ -422,6 +731,8 @@ class Room:
                 self._plan_grandpa(now)
 
         elif self.status == "playing":
+            self._bank_pouches(now)
+            self._update_bots(now)
             for h in self.players.values():
                 h.update(dt, now)
             self._spawn_items(now)
@@ -429,6 +740,8 @@ class Room:
             self._update_grandpa(now, dt)
 
             if now >= self.phase_ends_at:
+                # Snacks still in a pouch were caught this round, so bank them before scoring.
+                self._bank_pouches(now, force=True)
                 self.items = []
                 self.grandpa_x = None
                 for h in self.players.values():
@@ -485,6 +798,14 @@ class Room:
                             "fainted": catcher.is_fainted(now),
                             "lost": score_before - catcher.round_score,
                         })
+                    elif catcher.try_store(item.type, now):
+                        self.events.append({
+                            "type": "store", "id": catcher.user_id, "x": round(catcher.x, 1),
+                            "item": item.type, "stored": len(catcher.stored),
+                        })
+                        if item.type == "chicken":
+                            self.events.append({"type": "chicken_caught",
+                                                "username": catcher.username})
                     else:
                         catcher.catch(item.type, now)
                         self.events.append({
@@ -509,7 +830,7 @@ class Room:
             if h.is_fainted(now) or not h.connected:
                 continue
             distance = abs(item.x - h.x)
-            if distance <= h.width / 2 + ITEM_SIZE / 4:
+            if distance <= h.catch_reach(now):
                 if best is None or distance < best_distance:
                     best, best_distance = h, distance
         return best
@@ -554,6 +875,373 @@ class Room:
             self.chicken_dropped = True
             self.events.append({"type": "chicken_dropped"})
 
+    def request_ability(self, user_id):
+        # The button press arrives between ticks. Apply it on the next update so
+        # the popup/sound event isn't wiped when the tick starts.
+        if user_id not in self.ability_requests:
+            self.ability_requests.append(user_id)
+
+    def _apply_ability_requests(self, now):
+        # Countdown presses are kept so they fire on the first playing tick.
+        # A press during the score break should not go off next round.
+        if self.status != "playing":
+            if self.status != "countdown":
+                self.ability_requests = []
+            return
+        requested = self.ability_requests
+        self.ability_requests = []
+        for user_id in requested:
+            hamster = self.players.get(user_id)
+            if hamster is not None and not hamster.is_bot:
+                hamster.use_ability(now, self)
+
+    # ---------- Cheek pouches ----------
+    def _bank_pouches(self, now, force=False):
+        for hamster in self.players.values():
+            if hamster.animal != "hamster":
+                continue
+            open_until = hamster.pouch_open_until
+            if not force and (open_until == 0 or now < open_until):
+                continue
+            if not force and not hamster.stored and open_until == 0:
+                continue
+            count, points = hamster.bank_pouch()
+            if count:
+                self.events.append({
+                    "type": "pouch_bank", "id": hamster.user_id, "x": round(hamster.x, 1),
+                    "count": count, "points": points,
+                })
+
+    # ---------- Bots ----------
+    def _remove_one_bot(self):
+        for user_id, hamster in list(self.players.items()):
+            if not hamster.is_bot:
+                continue
+            self.players.pop(user_id, None)
+            # Drop the setting too, so the next lobby refresh doesn't put the bot back.
+            self.settings["bots"] = max(0, self.settings["bots"] - 1)
+            return True
+        return False
+
+    def _sync_bots(self):
+        """Add or remove bots so the room matches the host's setting."""
+        room_for = self.settings["max_players"] - self.human_count()
+        wanted = max(0, min(self.settings["bots"], room_for, MAX_BOTS))
+        self.settings["bots"] = wanted
+        bots = [h for h in self.players.values() if h.is_bot]
+        while len(bots) > wanted:
+            bot = bots.pop()
+            self.players.pop(bot.user_id, None)
+        while len(bots) < wanted:
+            bot = self._make_bot()
+            if bot is None:
+                break
+            bots.append(bot)
+        self.settings["bots"] = len(bots)
+
+    def _make_bot(self):
+        bot_id = None
+        for number in range(1, MAX_BOTS + 1):
+            if -number not in self.players:
+                bot_id = -number
+                break
+        if bot_id is None:
+            return None
+        used_names = {h.username for h in self.players.values()}
+        name = next((n for n in BOT_NAMES if n not in used_names), "Bot " + str(-bot_id))
+        animal, color = self._pick_bot_combo()
+        bot = Hamster(bot_id, name, color=color, animal=animal, is_bot=True)
+        bot.confirmed = True
+        self.players[bot_id] = bot
+        return bot
+
+    def _pick_bot_combo(self, except_id=None):
+        taken = set()
+        for hamster in self.players.values():
+            if hamster.user_id == except_id or not hamster.confirmed:
+                continue
+            if hamster.animal and hamster.color:
+                taken.add((hamster.animal, hamster.color))
+        free = [(animal, color) for animal in ANIMALS for color in HAMSTER_COLORS
+                if (animal, color) not in taken]
+        if not free:
+            return "hamster", next(iter(HAMSTER_COLORS))
+        return random.choice(free)
+
+    def _repick_bots_with_combo(self, animal, color):
+        for hamster in self.players.values():
+            if not hamster.is_bot:
+                continue
+            if hamster.animal == animal and hamster.color == color:
+                hamster.animal, hamster.color = self._pick_bot_combo(except_id=hamster.user_id)
+
+    def _update_bots(self, now):
+        tuning = BOT_TUNING.get(self.settings.get("bot_difficulty", "normal"), BOT_TUNING["normal"])
+        for hamster in self.players.values():
+            if not hamster.is_bot:
+                continue
+            if hamster.is_fainted(now) or not hamster.connected:
+                hamster.moving_left = False
+                hamster.moving_right = False
+                continue
+            # Decisions (target, dodge, ability) happen on a timer. Steering toward
+            # the locked target happens every tick so the bot can stop when it arrives.
+            if now >= hamster.bot_next_think:
+                hamster.bot_next_think = now + tuning["think_every"]
+                self._bot_decide(hamster, now, tuning)
+            self._bot_apply_move(hamster, now, tuning)
+
+    def _bot_decide(self, hamster, now, tuning):
+        self._forget_old_bot_errors(hamster)
+        target = self._bot_choose_target(hamster, now, tuning)
+        hamster.bot_target_id = target.id if target is not None else None
+        threat_x = None
+        ignore_bad = tuning["ignore_bad"] > 0 and random.random() < tuning["ignore_bad"]
+        if not ignore_bad and not self._bot_risk_worth_it(hamster, target, now, tuning):
+            threat_x = self._bot_threat_x(hamster, now, tuning)
+        if threat_x is not None:
+            hamster.bot_mode = "dodge"
+            hamster.bot_threat_x = threat_x
+        elif target is not None:
+            hamster.bot_mode = "chase"
+            hamster.bot_threat_x = None
+        else:
+            hamster.bot_mode = "idle"
+            hamster.bot_threat_x = None
+        self._bot_maybe_ability(hamster, now, tuning)
+
+    def _forget_old_bot_errors(self, hamster):
+        live = {item.id for item in self.items}
+        hamster.bot_item_error = {item_id: error for item_id, error in hamster.bot_item_error.items()
+                                  if item_id in live}
+
+    def _perceived_x(self, hamster, item, aim_error):
+        # Roll the miss once per item so the bot doesn't wobble around the real spot.
+        if item.id not in hamster.bot_item_error:
+            hamster.bot_item_error[item.id] = random.uniform(-aim_error, aim_error)
+        return item.x + hamster.bot_item_error[item.id]
+
+    def _mouth_time(self, item):
+        if item.speed <= 0:
+            return 999.0
+        return max(0.0, (FLOOR_Y - item.y) / item.speed)
+
+    def _can_reach(self, hamster, item_x, travel, now, extra=0):
+        gap = abs(item_x - hamster.x) - (hamster.width / 2 + ITEM_SIZE / 4 + extra)
+        if gap <= BOT_REACH_SLACK:
+            return True
+        speed = hamster.speed(now)
+        if speed <= 0:
+            return False
+        return (gap / speed) <= travel + BOT_REACH_SLACK
+
+    def _item_by_id(self, item_id):
+        if item_id is None:
+            return None
+        for item in self.items:
+            if item.id == item_id:
+                return item
+        return None
+
+    def _bot_choose_target(self, hamster, now, tuning):
+        # Keep the current snack until it's gone or the bot can no longer get under it.
+        current = self._item_by_id(hamster.bot_target_id)
+        if current is not None and not ITEM_TYPES[current.type]["bad"]:
+            travel = self._mouth_time(current)
+            perceived = self._perceived_x(hamster, current, tuning["aim_error"])
+            if travel > 0 and self._can_reach(hamster, perceived, travel, now):
+                return current
+        best = None
+        best_score = -1.0
+        for item in self.items:
+            if ITEM_TYPES[item.type]["bad"] or item.y >= FLOOR_Y:
+                continue
+            travel = self._mouth_time(item)
+            if travel <= 0:
+                continue
+            perceived = self._perceived_x(hamster, item, tuning["aim_error"])
+            reachable = self._can_reach(hamster, perceived, travel, now)
+            points = ITEM_TYPES[item.type]["points"]
+            score = points / max(travel, 0.2)
+            if item.type in ("golden_seed", "chicken"):
+                score *= BOT_PRIZE_BONUS
+            if not reachable:
+                score *= BOT_UNREACHABLE_FACTOR
+            if score > best_score:
+                best = item
+                best_score = score
+        return best
+
+    def _bot_risk_worth_it(self, hamster, target, now, tuning):
+        # A golden seed or grandpa's chicken is worth stepping under something sharp.
+        if target is None or ITEM_TYPES[target.type]["points"] < BOT_RISK_POINTS:
+            return False
+        travel = self._mouth_time(target)
+        perceived = self._perceived_x(hamster, target, tuning["aim_error"])
+        return travel > 0 and self._can_reach(hamster, perceived, travel, now)
+
+    def _bot_threat_x(self, hamster, now, tuning):
+        """Landing x of the soonest bad item the bot can't step out from under in time."""
+        reach = hamster.width / 2 + ITEM_SIZE / 4
+        speed = max(hamster.speed(now), 1)
+        soonest_x = None
+        soonest_t = None
+        for item in self.items:
+            if not ITEM_TYPES[item.type]["bad"]:
+                continue
+            travel = self._mouth_time(item)
+            if travel <= 0:
+                continue
+            perceived = self._perceived_x(hamster, item, tuning["aim_error"])
+            overlap = reach - abs(perceived - hamster.x)
+            if overlap <= 0:
+                continue
+            if travel <= (overlap / speed) + BOT_DODGE_MARGIN:
+                if soonest_t is None or travel < soonest_t:
+                    soonest_x = perceived
+                    soonest_t = travel
+        return soonest_x
+
+    def _bot_apply_move(self, hamster, now, tuning):
+        if hamster.bot_mode == "dodge" and hamster.bot_threat_x is not None:
+            reach = hamster.width / 2 + ITEM_SIZE / 4
+            if abs(hamster.x - hamster.bot_threat_x) > reach + BOT_DODGE_CLEAR:
+                hamster.moving_left = False
+                hamster.moving_right = False
+                return
+            if hamster.x >= hamster.bot_threat_x:
+                hamster.moving_left = False
+                hamster.moving_right = True
+            else:
+                hamster.moving_left = True
+                hamster.moving_right = False
+            return
+
+        target = self._item_by_id(hamster.bot_target_id)
+        if hamster.bot_mode != "chase" or target is None:
+            hamster.moving_left = False
+            hamster.moving_right = False
+            return
+        self._bot_steer(hamster, self._perceived_x(hamster, target, tuning["aim_error"]))
+
+    def _bot_steer(self, hamster, target_x):
+        if abs(target_x - hamster.x) <= BOT_STEER_DEADZONE:
+            hamster.moving_left = False
+            hamster.moving_right = False
+        elif target_x < hamster.x:
+            hamster.moving_left = True
+            hamster.moving_right = False
+        else:
+            hamster.moving_left = False
+            hamster.moving_right = True
+
+    def _bot_maybe_ability(self, hamster, now, tuning):
+        if now < hamster.ability_ready_at or hamster.is_fainted(now):
+            return
+        if not self._bot_ability_ready_moment(hamster, now, tuning):
+            return
+        if random.random() > tuning["ability_chance"]:
+            return
+        hamster.use_ability(now, self)
+
+    def _bot_ability_ready_moment(self, hamster, now, tuning):
+        if hamster.animal == "hamster":
+            return self._hamster_should_pouch(hamster, now, tuning)
+        if hamster.animal == "cat":
+            return self._cat_should_pounce(hamster, now, tuning)
+        if hamster.animal == "dog":
+            return self._dog_should_bark(hamster, now, tuning)
+        return False
+
+    def _hamster_should_pouch(self, hamster, now, tuning):
+        # Open up when two or more good snacks will land in reach during the pouch window.
+        if hamster.pouch_is_open(now):
+            return False
+        count = 0
+        for item in self.items:
+            if ITEM_TYPES[item.type]["bad"]:
+                continue
+            travel = self._mouth_time(item)
+            if travel <= 0 or travel > POUCH_OPEN_SECONDS:
+                continue
+            perceived = self._perceived_x(hamster, item, tuning["aim_error"])
+            if self._can_reach(hamster, perceived, travel, now):
+                count += 1
+        return count >= 2
+
+    def _cat_should_pounce(self, hamster, now, tuning):
+        if hamster.is_dashing(now):
+            return False
+        for item in self.items:
+            info = ITEM_TYPES[item.type]
+            if info["bad"] or info["points"] < BOT_RISK_POINTS:
+                continue
+            travel = self._mouth_time(item)
+            if travel <= 0:
+                continue
+            perceived = self._perceived_x(hamster, item, tuning["aim_error"])
+            if self._can_reach(hamster, perceived, travel, now):
+                continue
+            if self._can_reach_with_dash(hamster, perceived, travel, now):
+                hamster.facing = -1 if perceived < hamster.x else 1
+                return True
+        return False
+
+    def _can_reach_with_dash(self, hamster, item_x, travel, now):
+        distance = hamster.pounce_distance()
+        direction = -1 if item_x < hamster.x else 1
+        half = hamster.width / 2
+        if travel <= POUNCE_DURATION:
+            progress = 0 if POUNCE_DURATION <= 0 else travel / POUNCE_DURATION
+            pos = hamster.x + direction * distance * progress
+            pos = max(half, min(WORLD_WIDTH - half, pos))
+            reach = hamster.width / 2 + ITEM_SIZE / 4 + POUNCE_CATCH_BONUS
+            return abs(item_x - pos) <= reach
+        landing = hamster.x + direction * distance
+        landing = max(half, min(WORLD_WIDTH - half, landing))
+        reach = hamster.width / 2 + ITEM_SIZE / 4
+        locked_until = POUNCE_DURATION + POUNCE_LAND_LOCK
+        if travel <= locked_until:
+            return abs(item_x - landing) <= reach
+        # After the landing lock the cat can walk the rest of the way.
+        time_left = travel - locked_until
+        gap = abs(item_x - landing) - reach
+        if gap <= BOT_REACH_SLACK:
+            return True
+        speed = hamster.speed(now)
+        if speed <= 0:
+            return False
+        return (gap / speed) <= time_left + BOT_REACH_SLACK
+
+    def _dog_should_bark(self, hamster, now, tuning):
+        radius = BARK_RADIUS_DUEL if len(self.players) <= 2 else BARK_RADIUS
+        valuables = []
+        for item in self.items:
+            info = ITEM_TYPES[item.type]
+            if info["bad"] or info["points"] < BOT_RISK_POINTS or item.y >= FLOOR_Y:
+                continue
+            perceived = self._perceived_x(hamster, item, tuning["aim_error"])
+            if abs(perceived - hamster.x) <= radius:
+                valuables.append((item, perceived))
+        if not valuables:
+            return False
+        for other in self.players.values():
+            if other.user_id == hamster.user_id:
+                continue
+            if other.is_fainted(now) or not other.connected:
+                continue
+            if abs(other.x - hamster.x) > radius:
+                continue
+            for item, perceived in valuables:
+                if abs(perceived - other.x) <= radius:
+                    return True
+        # Or bark just to tug a valuable snack that isn't already in the dog's mouth.
+        reach = hamster.width / 2 + ITEM_SIZE / 4
+        for item, perceived in valuables:
+            if abs(perceived - hamster.x) > reach:
+                return True
+        return False
+
     # ---------- Sending data ----------
     def state_dict(self, now):
         return {
@@ -579,10 +1267,14 @@ class Room:
             "hits_taken": h.hits_taken,
             "best_round_score": h.best_round_score,
             "placement": place,
+            "is_bot": h.is_bot,
         } for place, h in enumerate(ranked, start=1)]
 
     def match_result(self):
-        # The exact format Teammate B's save_match_result expects (README 7c)
+        # The exact format Teammate B's save_match_result expects (README 7c).
+        # Bots have no user row, so only humans are saved. Placement still counts bots,
+        # so a human who came in 2nd behind a bot is saved as 2nd.
+        humans = [p for p in self.standings() if not p["is_bot"]]
         return {
             "room_code": self.code,
             "rounds": self.settings["rounds"],
@@ -591,5 +1283,5 @@ class Room:
             "ended_at": datetime.utcnow(),
             "players": [{k: p[k] for k in ("user_id", "total_score", "food_caught",
                                            "hits_taken", "best_round_score", "placement")}
-                        for p in self.standings()],
+                        for p in humans],
         }
