@@ -1,8 +1,8 @@
-# 🐹 Hamster Game (title TBD, details not final)
+# 🐹 Food Catching Game (title TBD, details not final)
 
 ## 1. What's the game?
 
-Grandpa is sitting at the kitchen table, sneaking food scraps off the edge for the family hamsters. Every player is a hamster on the kitchen floor, and everyone tries to catch the falling food.
+Grandpa is sitting at the kitchen table, sneaking food scraps off the edge for the family hamsters. Every player is a pet on the kitchen floor, and everyone tries to catch the falling food.
 
 - You can only move **left and right**.
 - Each **round lasts 30 seconds**. A match is 3 rounds by default, and the host can change that.
@@ -10,6 +10,7 @@ Grandpa is sitting at the kitchen table, sneaking food scraps off the edge for t
 - **Bad stuff** (a fork, a hot pepper, a slipper) costs you one of your 3 hearts. Lose all 3 and your hamster faints for a few seconds and drops some points.
 - Every catch makes your hamster **chubbier**. A chubbier hamster catches more but moves slower. Everyone goes back to normal size each round.
 - The highest total score at the end wins. Your best single-round score is saved as your **personal record**.
+- **Pick your animal (planned, if there's time):** Players can choose to play as a **hamster, cat, or dog**, and pick a skin for it. All animals play the same way, only the look changes.
 
 ---
 
@@ -70,38 +71,35 @@ Do these steps in order. If any step fails, copy the error message and post it i
    ```
    pip install -r requirements.txt
    ```
-7. **Make your `.env` file.** Make a new file named exactly `.env` in the main folder with this in it:
-   ```
-   SECRET_KEY=any-long-random-text-is-fine-locally
-   DATABASE_URL=
-   ```
-   Leave `DATABASE_URL` empty on your own computer. The app will use a local SQLite file instead. ⚠️ **Never commit the `.env` file.** It's already in `.gitignore`.
-8. **Create the database tables:**
-   ```
-   python create_db.py
-   ```
-9. **Run the app:**
+7. **Make your `.env` file.** Copy the file `.env.example`, rename the copy to exactly `.env`, and leave it as it is. With `DATABASE_URL` empty, the app uses a local SQLite file on your computer. ⚠️ **Never commit the `.env` file.** It's already in `.gitignore`.
+8. **Run the app:**
    ```
    python app.py
    ```
-   Then open `http://localhost:5000` in your browser. If you see the site, you're good to go.
+   Then open `http://localhost:5000` in your browser. If you see the site, you're good to go. The database tables are created automatically the first time.
 
-**Tip:** If you ever change a model (add a column, etc.), delete the `instance/game.sqlite` file and run `python create_db.py` again. Your local test accounts will be wiped, which is fine.
+**Testing before login works:** Until Teammate A finishes sign-up and login, you can log in instantly by visiting `http://localhost:5000/dev/login/anyname`. To test with two players, open a second **incognito** window and use a different name. This shortcut only works on your own computer; it's switched off on the live site.
+
+**Tip:** If you ever change a model (add a column, etc.), delete the `instance/game.sqlite` file and restart the app. Your local test accounts will be wiped, which is fine.
 
 ---
 
 ## 5. Folder layout (and who owns what)
 
-I (Arielle) will set up this skeleton first, so every file already exists and runs. You just fill in your parts.
+I (Arielle) already set up this skeleton: every file exists, the app runs, and you can play a basic match. Look for `TODO` comments in your files. They tell you exactly what to fill in.
 
 ```
 app.py              ← Arielle (starts everything; ask before editing)
-create_db.py        ← Arielle
-models.py           ← A writes User; B writes Match and MatchPlayer
+extensions.py       ← Arielle (db, bcrypt, login manager, socketio live here)
+create_db.py        ← Arielle (optional; app.py creates tables automatically)
+models.py           ← already written! User = A's area; Match + MatchPlayer = B's area
 auth.py             ← A  (sign-up, login, logout routes)
 admin.py            ← A  (Flask-Admin setup)
-pages.py            ← B  (lobby, profile, leaderboard routes + their API routes)
-game/               ← Arielle (game logic, rooms, Socket.IO events)
+pages.py            ← B  (pages, API routes, save_match_result)
+game/
+  rooms.py          ← Arielle (game rules: Room, Hamster, FallingItem classes)
+  events.py         ← Arielle (Socket.IO events + the game loop)
+  routes.py         ← Arielle (the /game/<code> page)
 templates/
   base.html         ← B  (shared layout: nav bar, fonts, etc.)
   index.html        ← B  (landing page)
@@ -167,7 +165,7 @@ As long as everyone sticks to these names, all our parts will plug together at t
 |---|---|
 | `GET /signup` and `POST /signup` | Show the sign-up page / make a new account (form fields: `username`, `password`), then log them in and redirect to `/lobby` |
 | `GET /login` and `POST /login` | Show the login page / log in, then redirect to `/lobby` |
-| `GET /logout` | Log out and redirect to `/` |
+| `GET /logout` | Log out and redirect to `/` (already done) |
 | `/admin` | The Flask-Admin page (admins only) |
 
 **Teammate B's routes.** Pages are rendered with Jinja templates, and the `/api/...` routes return JSON for fetch:
@@ -193,7 +191,7 @@ As long as everyone sticks to these names, all our parts will plug together at t
 
 ### 7b. Who's logged in? (A gives this to everyone)
 
-Once A sets up Flask-Login, **everyone** can use `current_user` to get the logged-in player's `id`, `username`, and `hamster_color`:
+Flask-Login is already set up, so **everyone** can use `current_user` to get the logged-in player's `id`, `username`, and `hamster_color`:
 
 - **In Python routes:** add `@login_required` above a route to block logged-out people.
 - **Inside Socket.IO events:** `current_user` works there too.
@@ -218,7 +216,7 @@ Once A sets up Flask-Login, **everyone** can use `current_user` to get the logge
 
 ### 7d. Lobby events (Socket.IO): Teammate B's lobby page uses these
 
-The server handles all of these. B only needs to `socket.emit(...)` when buttons are clicked, and use `socket.on(...)` to update the page when messages come back. 
+The server handles all of these. B only needs to `socket.emit(...)` when buttons are clicked, and use `socket.on(...)` to update the page when messages come back. `static/js/lobby.js` already does most of it.
 
 **The lobby page sends:**
 
@@ -244,9 +242,9 @@ Only the host should see the settings controls and the "Start" button. Compare `
 
 ## 8. Database models (Flask-SQLAlchemy)
 
-These are Python classes in `models.py`. Each class becomes a table.
+These are Python classes in `models.py`. Each class becomes a table. **They're already written**, so everyone works from the same tables from day one. You can add columns if you need them; just tell the group.
 
-**Teammate A writes `User`:**
+**`User` (Teammate A's area):**
 
 | Column | Type | Notes |
 |---|---|---|
@@ -257,7 +255,7 @@ These are Python classes in `models.py`. Each class becomes a table.
 | `is_admin` | Boolean | Default: False. Only admins can open `/admin` |
 | `created_at` | DateTime | Default: now |
 
-**Teammate B writes `Match` and `MatchPlayer`:**
+**`Match` and `MatchPlayer` (Teammate B's area):**
 
 `Match`: one row per match.
 
@@ -284,7 +282,7 @@ These are Python classes in `models.py`. Each class becomes a table.
 | `best_round_score` | Integer |
 | `placement` | Integer |
 
-Add `db.relationship` links so you can do things like `user.match_players` and `match.players`.
+The `db.relationship` links are already set up, so you can use `user.match_players` and `match.players`.
 
 **We never write raw SQL strings.** Using the ORM protects us from SQL injection.
 
@@ -296,13 +294,16 @@ Tick things off as you go so we can keep track.
 
 ### 🔐 Teammate A: accounts, security, hosting
 
-- [ ] Write the `User` model in `models.py`
-- [ ] Make a Render account and get the skeleton site live. Do this early since hosting problems are much easier to fix now than on Dec 13
-- [ ] On Render, create a free PostgreSQL database and put its URL in Render's **Environment** settings as `DATABASE_URL`, plus a long random `SECRET_KEY`. These go in Render's settings, **not** in GitHub
+- [ ] Read through the `User` model in `models.py` (it's already written) and the TODOs in `auth.py`
+- [ ] Make a Render account and get the skeleton site live. Do this early since hosting problems are much easier to fix now than on Dec 13. Create a **Web Service** with:
+  - **Build command:** `pip install -r requirements.txt`
+  - **Start command:** `gunicorn -w 1 --threads 100 app:app`
+
+  Keep the `-w 1`! The game keeps rooms in the server's memory, so there must be exactly one server process.
+- [ ] On Render, create a free PostgreSQL database and put its **Internal Database URL** in the web service's **Environment** settings as `DATABASE_URL`, plus a long random `SECRET_KEY`. These go in Render's settings, **not** in GitHub
 - [ ] `/signup`: check the rules, hash the password with Flask-Bcrypt's `generate_password_hash`, save the user, log them in with Flask-Login's `login_user`
 - [ ] `/login`: find the user with `User.query.filter_by(...)`, check the password with `check_password_hash`, then `login_user`
-- [ ] `/logout` with `logout_user`
-- [ ] Set up Flask-Login so `current_user` and `@login_required` work for everyone
+- [ ] Tell the group when sign-up and login work! (Flask-Login itself is already set up in `app.py`, so you only need `login_user` in your routes.)
 - [ ] `/admin` with Flask-Admin: views for User, Match, and MatchPlayer. **Hide the `password_hash` column**, and only let users with `is_admin = True` in
 - [ ] **Bonus security (pick one or both):**
   - **Brute-force protection**: after 5 wrong passwords, lock that account for 5 minutes. Add `failed_logins` and `locked_until` columns to `User`
@@ -315,22 +316,23 @@ Tick things off as you go so we can keep track.
 - [ ] Rough versions of all your pages (they can be ugly for now, it's fine)
 - [ ] Sign-up and login forms with the exact field names from section 7a (`username`, `password`)
 - [ ] Lobby page: create/join buttons, room code input, player list, host settings, start button
-- [ ] Hook up the lobby events from section 7d 
-- [ ] Write the `Match` and `MatchPlayer` models
-- [ ] `save_match_result`, tested with fake data
+- [ ] The lobby events in `static/js/lobby.js` already work. Read through it (it's short!), then add the **host settings controls** (rounds and max players) that send `update_settings`
+- [ ] `save_match_result` in `pages.py`, tested with fake data
 - [ ] Profile page: games played, wins, total food caught, personal record (highest `best_round_score`), hamster color
 - [ ] Color picker that uses `fetch` to call `PUT /api/me/color` without reloading the page
+- [ ] (Planned) Animal and skin picker on the profile page: hamster, cat, or dog. This needs an `animal` column added to `User` in `models.py`, and Arielle will draw the skins
 - [ ] Leaderboard page plus `GET /api/leaderboard`. Fun titles to include: 🏆 **Top Score** (highest personal record), 🍔 **Chubbiest Hamster** (most food caught in one match), 🛡️ **Iron Stomach** (fewest hits taken, minimum 5 games played)
 - [ ] Make the pages look nice and match the game's style 
 
 ### 🎮 Arielle Talania: game + art
 
-- [ ] Project skeleton (all the files above, running locally) and `requirements.txt`
-- [ ] The game with placeholder shapes: movement, falling items, catching, hearts, rounds
-- [ ] The game server with Flask-SocketIO: rooms, lobby events, spawning, catch and hit checks, scores, and Python classes for `Room`, `Hamster`, and `FallingItem`
-- [ ] Connect the game to `current_user` (A) and `save_match_result` (B)
-- [ ] Swap in the real art around Dec 11
-- [ ] Chubbiness, fainting, the countdown, polish
+- [x] Project skeleton and `requirements.txt`
+- [x] Lobby events, rooms, and the game loop with Flask-SocketIO
+- [x] Basic game with placeholders: movement, falling items, catching, hearts, fainting, chubbiness, rounds, countdown, results
+- [ ] Playtest and tune the numbers at the top of `game/rooms.py`
+- [ ] Swap in the real art around Dec 11 (`makeHamster()` and `makeItem()` in `static/js/game.js`)
+- [ ] Sounds, animations, and polish
+- [ ] Handle players who leave mid-game (right now their hamster just stands still)
 
 ### 🧩 Teammate C: extras
 

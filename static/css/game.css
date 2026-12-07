@@ -1,0 +1,167 @@
+/* game.css (owner: Arielle) - only for the game page */
+
+.game-layout {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.hud {
+    display: flex;
+    justify-content: space-between;
+    font-size: 1.2em;
+    font-weight: bold;
+}
+
+/* #game-frame fills the page width; #world is always 800x500 inside it and
+   game.js scales it down/up with transform: scale(...) */
+#game-frame {
+    position: relative;
+    width: 100%;
+    overflow: hidden;
+    border-radius: 18px;
+    box-shadow: 0 4px 0 #f0dcc0;
+}
+
+#world {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 800px;
+    height: 500px;
+    transform-origin: top left;
+    background: linear-gradient(#fbe9cf 0%, #fbe9cf 80%, #d9b48a 80%);  /* wall + floor */
+    overflow: hidden;
+}
+
+.table-edge {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 46px;
+    background: #a0653a;
+    border-bottom: 8px solid #7a4b2a;
+}
+
+.grandpa {
+    position: absolute;
+    right: 30px;
+    top: 0;
+    font-size: 40px;
+}
+
+.floor {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 20%;
+}
+
+/* ----- Hamsters ----- */
+.hamster {
+    position: absolute;
+    border-radius: 40px 40px 18px 18px;
+    border: 3px solid rgba(0, 0, 0, 0.15);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: left 0.05s linear, width 0.15s ease-out;  /* smooths out the 20 updates/sec */
+}
+
+.hamster.me {
+    border-color: #f29f4b;
+}
+
+.hamster.fainted {
+    opacity: 0.5;
+}
+
+.hamster-face {
+    font-size: 28px;
+}
+
+.hamster-name {
+    position: absolute;
+    top: 52px;
+    font-size: 13px;
+    font-weight: bold;
+    white-space: nowrap;
+}
+
+/* ----- Falling items ----- */
+.item {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 40px;
+    height: 40px;
+    font-size: 32px;
+    line-height: 40px;
+    text-align: center;
+    transition: transform 0.05s linear;
+}
+
+/* ----- Countdown / results overlay ----- */
+.overlay {
+    position: absolute;
+    inset: 0;
+    display: none;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    background: rgba(61, 43, 31, 0.55);
+    color: white;
+    font-size: 28px;
+    font-weight: bold;
+    text-align: center;
+    z-index: 10;
+}
+
+.overlay.visible {
+    display: flex;
+}
+
+.overlay big {
+    font-size: 80px;
+}
+
+.overlay ol {
+    font-size: 20px;
+    text-align: left;
+}
+
+/* ----- Scoreboard + touch buttons ----- */
+.scoreboard {
+    background: white;
+    border-radius: 14px;
+    padding: 12px 12px 12px 36px;
+    margin: 0;
+}
+
+.scoreboard .me {
+    font-weight: bold;
+}
+
+.touch-controls {
+    display: flex;
+    gap: 12px;
+}
+
+.touch-controls button {
+    flex: 1;
+    padding: 18px;
+    font-size: 24px;
+    border: none;
+    border-radius: 14px;
+    background: #e9d8c0;
+    touch-action: none;
+}
+
+/* Hide the touch buttons on computers with a mouse */
+@media (hover: hover) and (pointer: fine) {
+    .touch-controls {
+        display: none;
+    }
+}

@@ -1,0 +1,42 @@
+{# base.html (owner: Teammate B)
+   Every other page "extends" this one, so the nav bar and styles are shared.
+   Pages fill in the title, head, content, and scripts blocks below.
+   (This is a Jinja comment - it never shows up in the browser.) #}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{% block title %}Hamster Snack Attack{% endblock %}</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    {% block head %}{% endblock %}
+</head>
+<body>
+    <nav class="navbar">
+        <a class="logo" href="{{ url_for('pages.index') }}">🐹 Hamster Snack Attack</a>
+        <div class="nav-links">
+            <a href="{{ url_for('pages.leaderboard') }}">Leaderboard</a>
+            {% if current_user.is_authenticated %}
+                <a href="{{ url_for('pages.lobby') }}">Play</a>
+                <a href="{{ url_for('pages.profile') }}">{{ current_user.username }}</a>
+                <a href="{{ url_for('auth.logout') }}">Log out</a>
+            {% else %}
+                <a href="{{ url_for('auth.login') }}">Log in</a>
+                <a class="button small" href="{{ url_for('auth.signup') }}">Sign up</a>
+            {% endif %}
+        </div>
+    </nav>
+
+    <main class="container">
+        {% with messages = get_flashed_messages() %}
+            {% for message in messages %}
+                <div class="flash">{{ message }}</div>
+            {% endfor %}
+        {% endwith %}
+
+        {% block content %}{% endblock %}
+    </main>
+
+    {% block scripts %}{% endblock %}
+</body>
+</html>

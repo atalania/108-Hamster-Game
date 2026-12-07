@@ -1,0 +1,47 @@
+<!-- lobby.html (owner: Teammate B)
+     The buttons are already hooked up to the Socket.IO events in static/js/lobby.js
+     so we can test the game. Teammate B: make it pretty and add the host settings. -->
+{% extends "base.html" %}
+
+{% block title %}Lobby - Hamster Snack Attack{% endblock %}
+
+{% block content %}
+<!-- Shown when you're NOT in a room yet -->
+<section class="card" id="no-room">
+    <h1>Lobby</h1>
+    <button class="button" id="create-btn">Create a room</button>
+    <div class="join-row">
+        <input type="text" id="code-input" placeholder="Room code (e.g. HAM42)" maxlength="5">
+        <button class="button secondary" id="join-btn">Join</button>
+    </div>
+</section>
+
+<!-- Shown when you ARE in a room -->
+<section class="card hidden" id="in-room">
+    <h1>Room <span id="room-code" class="room-code"></span></h1>
+    <p>Send this code to your friends so they can join!</p>
+
+    <h2>Players</h2>
+    <ul id="player-list"></ul>
+
+    <h2>Settings</h2>
+    <p id="settings-text"></p>
+    <!-- TODO (Teammate B): host-only controls for rounds (1-5) and max players (2-4)
+         that send: socket.emit("update_settings", {rounds: ..., max_players: ...}) -->
+
+    <button class="button" id="start-btn">Start game</button>
+    <p id="waiting-text">Waiting for the host to start...</p>
+    <button class="button secondary" id="leave-btn">Leave room</button>
+</section>
+
+<p class="error" id="lobby-error"></p>
+{% endblock %}
+
+{% block scripts %}
+<script>
+    // Jinja puts the logged-in user's id here so lobby.js can tell if we're the host
+    const MY_USER_ID = {{ current_user.id }};
+</script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.7.5/socket.io.min.js"></script>
+<script src="{{ url_for('static', filename='js/lobby.js') }}"></script>
+{% endblock %}

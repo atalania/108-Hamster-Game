@@ -1,0 +1,46 @@
+<!-- game.html (owner: Arielle) -->
+{% extends "base.html" %}
+
+{% block title %}Room {{ code }} - Hamster Snack Attack{% endblock %}
+
+{% block head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/game.css') }}">
+{% endblock %}
+
+{% block content %}
+<div class="game-layout">
+    <div class="hud">
+        <span id="round-text">Round -</span>
+        <span id="timer-text">30</span>
+        <span id="my-hearts"></span>
+    </div>
+
+    <!-- The world is always 800x500 inside; game.js scales it to fit the screen -->
+    <div id="game-frame">
+        <div id="world">
+            <div class="table-edge"><span class="grandpa">👴</span></div>
+            <div class="floor"></div>
+            <div id="overlay" class="overlay"></div>
+        </div>
+    </div>
+
+    <div class="touch-controls">
+        <button id="left-btn">◀</button>
+        <button id="right-btn">▶</button>
+    </div>
+
+    <ol id="scoreboard" class="scoreboard"></ol>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+    const ROOM_CODE = "{{ code }}";
+    const MY_USER_ID = {{ current_user.id }};
+    const WORLD_WIDTH = {{ world_width }};
+    const WORLD_HEIGHT = {{ world_height }};
+    const LOBBY_URL = "{{ url_for('pages.lobby') }}";
+</script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.7.5/socket.io.min.js"></script>
+<script src="{{ url_for('static', filename='js/game.js') }}"></script>
+{% endblock %}

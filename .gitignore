@@ -1,0 +1,11 @@
+# Never commit these!
+.env
+venv/
+.venv/
+instance/
+*.sqlite
+__pycache__/
+*.pyc
+.DS_Store
+.idea/
+.vscode/

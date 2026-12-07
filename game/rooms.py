@@ -1,0 +1,323 @@
+# game/rooms.py  (owner: Arielle)
+# All the game rules, as Python classes:
+#   Hamster      - one player
+#   FallingItem  - one piece of food (or a fork!) falling from the table
+#   Room         - one lobby/match with its players, items, and timers
+#
+# Everything here is plain Python - no Flask or Socket.IO - so it's easy
+# to test and tweak. All the numbers to tune the game feel are at the top.
+
+import random
+import string
+import threading
+from datetime import datetime
+
+# ---------- Tuning ----------
+WORLD_WIDTH = 800          # the game world is 800 x 500 "units"; the browser scales it
+WORLD_HEIGHT = 500
+FLOOR_Y = 440              # items that reach this height land in a hamster's mouth (or not)
+ITEM_SIZE = 40
+
+TICK_RATE = 20             # game updates per second
+ROUND_SECONDS = 30
+FIRST_COUNTDOWN_SECONDS = 5  # a bit longer, so everyone's game page has time to load
+COUNTDOWN_SECONDS = 3
+BREAK_SECONDS = 5          # pause between rounds to show the scores
+
+START_HEARTS = 3
+FAINT_SECONDS = 3
+FAINT_PENALTY = 5          # points dropped when a hamster faints
+
+BASE_WIDTH = 60            # hamster width at the start of each round
+MAX_WIDTH = 140
+GROW_PER_CATCH = 4         # chubbiness!
+BASE_SPEED = 320           # units per second when skinny
+MIN_SPEED = 140            # units per second when maximum chubby
+
+# name -> points, whether it's bad, and how often it spawns (higher = more often)
+ITEM_TYPES = {
+    "seed":        {"points": 1,  "bad": False, "weight": 50},
+    "cheese":      {"points": 3,  "bad": False, "weight": 14},
+    "carrot":      {"points": 3,  "bad": False, "weight": 14},
+    "golden_seed": {"points": 10, "bad": False, "weight": 3},
+    "fork":        {"points": 0,  "bad": True,  "weight": 8},
+    "pepper":      {"points": 0,  "bad": True,  "weight": 6},
+    "slipper":     {"points": 0,  "bad": True,  "weight": 5},
+}
+
+DEFAULT_SETTINGS = {"rounds": 3, "max_players": 4}
+
+# ---------- All the rooms that exist right now ----------
+# Kept in the server's memory (not the database) because they change
+# 20 times a second. Only the final results go to the database.
+rooms = {}                    # room code -> Room
+user_rooms = {}               # user id -> room code they're in
+rooms_lock = threading.Lock() # the game loop and the socket events both touch rooms
+
+
+def make_room_code():
+    while True:
+        code = "".join(random.choices(string.ascii_uppercase, k=3)) + str(random.randint(10, 99))
+        if code not in rooms:
+            return code
+
+
+class Hamster:
+    def __init__(self, user_id, username, color):
+        self.user_id = user_id
+        self.username = username
+        self.color = color
+        self.connected = True
+        self.moving_left = False
+        self.moving_right = False
+
+        # Stats for the whole match
+        self.total_score = 0
+        self.food_caught = 0
+        self.hits_taken = 0
+        self.best_round_score = 0
+
+        self.reset_for_round(0, 1)
+
+    def reset_for_round(self, index, player_count):
+        # Spread the hamsters out evenly along the floor
+        self.x = WORLD_WIDTH * (index + 1) / (player_count + 1)
+        self.width = BASE_WIDTH
+        self.hearts = START_HEARTS
+        self.round_score = 0
+        self.fainted_until = 0
+
+    def is_fainted(self, now):
+        return now < self.fainted_until
+
+    def speed(self):
+        # The chubbier you are, the slower you go
+        chubbiness = (self.width - BASE_WIDTH) / (MAX_WIDTH - BASE_WIDTH)
+        return BASE_SPEED - (BASE_SPEED - MIN_SPEED) * chubbiness
+
+    def update(self, dt, now):
+        if self.is_fainted(now):
+            return
+        direction = 0
+        if self.moving_left:
+            direction -= 1
+        if self.moving_right:
+            direction += 1
+        self.x += direction * self.speed() * dt
+        # Stay inside the kitchen
+        half = self.width / 2
+        self.x = max(half, min(WORLD_WIDTH - half, self.x))
+
+    def catch(self, item_type):
+        self.round_score += ITEM_TYPES[item_type]["points"]
+        self.food_caught += 1
+        self.width = min(MAX_WIDTH, self.width + GROW_PER_CATCH)
+
+    def get_hit(self, now):
+        self.hits_taken += 1
+        self.hearts -= 1
+        if self.hearts <= 0:
+            # Faint! Drop some points, then come back with full hearts
+            self.fainted_until = now + FAINT_SECONDS
+            self.round_score = max(0, self.round_score - FAINT_PENALTY)
+            self.hearts = START_HEARTS
+
+    def to_dict(self, now):
+        return {
+            "id": self.user_id,
+            "username": self.username,
+            "color": self.color,
+            "x": round(self.x, 1),
+            "width": self.width,
+            "hearts": self.hearts,
+            "fainted": self.is_fainted(now),
+            "round_score": self.round_score,
+            "total_score": self.total_score,
+        }
+
+
+class FallingItem:
+    def __init__(self, item_id, item_type, x, speed):
+        self.id = item_id
+        self.type = item_type
+        self.x = x
+        self.y = -ITEM_SIZE
+        self.speed = speed
+
+    def to_dict(self):
+        return {"id": self.id, "type": self.type, "x": round(self.x, 1), "y": round(self.y, 1)}
+
+
+class Room:
+    def __init__(self, code, host_id):
+        self.code = code
+        self.host_id = host_id
+        self.settings = dict(DEFAULT_SETTINGS)
+        self.players = {}       # user id -> Hamster
+
+        # status: "lobby" -> "countdown" -> "playing" -> "round_break" -> ... -> "over"
+        self.status = "lobby"
+        self.round_number = 0
+        self.phase_ends_at = 0
+        self.round_started_at = 0
+        self.started_at = None
+
+        self.items = []
+        self.next_item_id = 1
+        self.next_spawn_at = 0
+
+    # ---------- Lobby ----------
+    def is_full(self):
+        return len(self.players) >= self.settings["max_players"]
+
+    def add_player(self, user):
+        self.players[user.id] = Hamster(user.id, user.username, user.hamster_color)
+
+    def remove_player(self, user_id):
+        self.players.pop(user_id, None)
+        if self.host_id == user_id and self.players:
+            # Pass the host to whoever is left
+            self.host_id = next(iter(self.players))
+
+    def lobby_dict(self):
+        return {
+            "code": self.code,
+            "host_id": self.host_id,
+            "players": [{"id": h.user_id, "username": h.username, "hamster_color": h.color}
+                        for h in self.players.values()],
+            "settings": self.settings,
+        }
+
+    # ---------- Match flow ----------
+    def start_match(self, now):
+        self.started_at = datetime.utcnow()
+        self.round_number = 1
+        self.status = "countdown"
+        self.phase_ends_at = now + FIRST_COUNTDOWN_SECONDS
+        self._reset_hamsters()
+
+    def _reset_hamsters(self):
+        hamsters = list(self.players.values())
+        for i, h in enumerate(hamsters):
+            h.reset_for_round(i, len(hamsters))
+
+    def update(self, now, dt):
+        """Moves the game forward by dt seconds.
+        Returns "round_over", "game_over", or None."""
+        if self.status == "countdown":
+            if now >= self.phase_ends_at:
+                self.status = "playing"
+                self.round_started_at = now
+                self.phase_ends_at = now + ROUND_SECONDS
+                self.items = []
+                self.next_spawn_at = now + 0.5
+
+        elif self.status == "playing":
+            for h in self.players.values():
+                h.update(dt, now)
+            self._spawn_items(now)
+            self._update_items(now, dt)
+
+            if now >= self.phase_ends_at:
+                self.items = []
+                for h in self.players.values():
+                    h.total_score += h.round_score
+                    h.best_round_score = max(h.best_round_score, h.round_score)
+                if self.round_number >= self.settings["rounds"]:
+                    self.status = "over"
+                    return "game_over"
+                self.status = "round_break"
+                self.phase_ends_at = now + BREAK_SECONDS
+                return "round_over"
+
+        elif self.status == "round_break":
+            if now >= self.phase_ends_at:
+                self.round_number += 1
+                self.status = "countdown"
+                self.phase_ends_at = now + COUNTDOWN_SECONDS
+                self._reset_hamsters()
+
+        return None
+
+    def _spawn_items(self, now):
+        if now < self.next_spawn_at:
+            return
+        # The round gets harder as time goes on: faster items, more often
+        progress = min(1.0, (now - self.round_started_at) / ROUND_SECONDS)
+        names = list(ITEM_TYPES)
+        weights = [ITEM_TYPES[n]["weight"] for n in names]
+        item_type = random.choices(names, weights=weights)[0]
+        x = random.uniform(ITEM_SIZE, WORLD_WIDTH - ITEM_SIZE)
+        speed = random.uniform(160, 220) + 160 * progress
+
+        self.items.append(FallingItem(self.next_item_id, item_type, x, speed))
+        self.next_item_id += 1
+        self.next_spawn_at = now + (0.7 - 0.4 * progress) / max(1, len(self.players) ** 0.5)
+
+    def _update_items(self, now, dt):
+        still_falling = []
+        for item in self.items:
+            old_y = item.y
+            item.y += item.speed * dt
+
+            # Did it just reach mouth height this tick?
+            if old_y < FLOOR_Y <= item.y:
+                catcher = self._closest_hamster_under(item, now)
+                if catcher is not None:
+                    if ITEM_TYPES[item.type]["bad"]:
+                        catcher.get_hit(now)
+                    else:
+                        catcher.catch(item.type)
+                    continue  # item is gone
+
+            if item.y < WORLD_HEIGHT + ITEM_SIZE:
+                still_falling.append(item)
+        self.items = still_falling
+
+    def _closest_hamster_under(self, item, now):
+        # If two hamsters are under the same item, the one closest to its center gets it
+        best, best_distance = None, None
+        for h in self.players.values():
+            if h.is_fainted(now):
+                continue
+            distance = abs(item.x - h.x)
+            if distance <= h.width / 2 + ITEM_SIZE / 4:
+                if best is None or distance < best_distance:
+                    best, best_distance = h, distance
+        return best
+
+    # ---------- Sending data ----------
+    def state_dict(self, now):
+        return {
+            "status": self.status,
+            "round": self.round_number,
+            "total_rounds": self.settings["rounds"],
+            "time_left": max(0, round(self.phase_ends_at - now, 1)),
+            "hamsters": [h.to_dict(now) for h in self.players.values()],
+            "items": [i.to_dict() for i in self.items],
+        }
+
+    def standings(self):
+        ranked = sorted(self.players.values(), key=lambda h: h.total_score, reverse=True)
+        return [{
+            "user_id": h.user_id,
+            "username": h.username,
+            "total_score": h.total_score,
+            "food_caught": h.food_caught,
+            "hits_taken": h.hits_taken,
+            "best_round_score": h.best_round_score,
+            "placement": place,
+        } for place, h in enumerate(ranked, start=1)]
+
+    def match_result(self):
+        # The exact format Teammate B's save_match_result expects (README 7c)
+        return {
+            "room_code": self.code,
+            "rounds": self.settings["rounds"],
+            "max_players": self.settings["max_players"],
+            "started_at": self.started_at,
+            "ended_at": datetime.utcnow(),
+            "players": [{k: p[k] for k in ("user_id", "total_score", "food_caught",
+                                           "hits_taken", "best_round_score", "placement")}
+                        for p in self.standings()],
+        }

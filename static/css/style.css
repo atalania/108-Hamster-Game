@@ -1,0 +1,209 @@
+/* style.css (owner: Teammate B) - the shared look for every page */
+
+:root {
+    --cream: #fff8ec;
+    --paper: #ffffff;
+    --brown: #7a4b2a;
+    --orange: #f29f4b;
+    --orange-dark: #d9822f;
+    --text: #3d2b1f;
+    --muted: #8c7563;
+}
+
+* {
+    box-sizing: border-box;
+}
+
+body {
+    margin: 0;
+    background: var(--cream);
+    color: var(--text);
+    font-family: "Trebuchet MS", "Segoe UI", sans-serif;
+}
+
+a {
+    color: var(--orange-dark);
+}
+
+/* ----- Nav bar ----- */
+.navbar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 12px 24px;
+    background: var(--paper);
+    border-bottom: 3px solid #f3e2c7;
+}
+
+.logo {
+    font-weight: bold;
+    font-size: 1.2em;
+    color: var(--brown);
+    text-decoration: none;
+}
+
+.nav-links {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+}
+
+.nav-links a {
+    text-decoration: none;
+}
+
+/* ----- Layout ----- */
+.container {
+    max-width: 900px;
+    margin: 24px auto;
+    padding: 0 16px;
+}
+
+.card {
+    background: var(--paper);
+    border-radius: 18px;
+    padding: 24px;
+    margin-bottom: 20px;
+    box-shadow: 0 4px 0 #f0dcc0;
+}
+
+.hero {
+    text-align: center;
+}
+
+.hero-emoji {
+    font-size: 3em;
+    line-height: 1.2;
+}
+
+.hidden {
+    display: none !important;
+}
+
+/* ----- Buttons and forms ----- */
+.button,
+input[type="submit"],
+button.button {
+    display: inline-block;
+    padding: 10px 20px;
+    margin: 6px 4px;
+    border: none;
+    border-radius: 999px;
+    background: var(--orange);
+    color: white;
+    font: inherit;
+    font-weight: bold;
+    text-decoration: none;
+    cursor: pointer;
+    box-shadow: 0 3px 0 var(--orange-dark);
+}
+
+.button:hover,
+input[type="submit"]:hover {
+    filter: brightness(1.05);
+}
+
+.button.secondary {
+    background: #e9d8c0;
+    color: var(--brown);
+    box-shadow: 0 3px 0 #cdb89b;
+}
+
+.button.small {
+    padding: 6px 14px;
+    margin: 0;
+    color: white;
+}
+
+.form-card {
+    max-width: 400px;
+    margin: 0 auto 20px;
+}
+
+label {
+    display: block;
+    margin-top: 14px;
+    font-weight: bold;
+}
+
+input[type="text"],
+input[type="password"] {
+    width: 100%;
+    padding: 10px 12px;
+    margin-top: 4px;
+    border: 2px solid #ead9c2;
+    border-radius: 10px;
+    font: inherit;
+}
+
+small {
+    color: var(--muted);
+}
+
+.join-row {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    margin-top: 12px;
+}
+
+.room-code {
+    letter-spacing: 3px;
+    color: var(--orange-dark);
+}
+
+/* ----- Messages ----- */
+.flash {
+    background: #fff1cf;
+    border-left: 5px solid var(--orange);
+    padding: 10px 14px;
+    border-radius: 8px;
+    margin-bottom: 16px;
+}
+
+.error {
+    color: #c0392b;
+    font-weight: bold;
+}
+
+/* ----- Profile ----- */
+.stats {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+    gap: 12px;
+}
+
+.stat {
+    background: var(--cream);
+    border-radius: 12px;
+    padding: 14px;
+    text-align: center;
+    color: var(--muted);
+}
+
+.stat span {
+    display: block;
+    font-size: 2em;
+    font-weight: bold;
+    color: var(--brown);
+}
+
+.color-picker {
+    display: flex;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+
+.color-swatch {
+    width: 44px;
+    height: 44px;
+    border-radius: 50%;
+    border: 3px solid #eee;
+    cursor: pointer;
+}
+
+.color-swatch.selected {
+    border-color: var(--orange-dark);
+}
