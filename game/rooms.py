@@ -38,6 +38,14 @@ MAX_WIDTH = 140
 GROW_PER_CATCH = 4         # chubbiness!
 BASE_SPEED = 320           # units per second when skinny
 MIN_SPEED = 140            # units per second when maximum chubby
+BODY_OVERLAP = 0.85        # how close two animals can squeeze (1.0 = bodies can't overlap at all)
+
+# Jumping (Space): hop over other animals, or snatch food out of the air
+JUMP_VELOCITY = 520        # launch speed, units per second upward (peak height is about 85)
+GRAVITY = 1600             # how fast animals fall back down
+BOUNCE_VELOCITY = 280      # landing on someone bounces you up this hard...
+BOUNCE_SIDE_SPEED = 220    # ...and slides you off their back sideways
+MAX_BOUNCES = 3            # after this many bounces in a row, just land (the spacing push sorts it out)
 
 # Where the table edge is in the kitchen art (y = 200 on the 1600x1000 image).
 # Food slides off the table here instead of appearing at the top of the screen.
@@ -95,9 +103,9 @@ BOT_NAMES = ("Bot Biscuit", "Bot Mochi", "Bot Peanut", "Bot Waffles")
 # ability_chance: chance to actually use the ability when the moment is good.
 # aim_error: how many units off the bot's idea of the landing spot can be.
 BOT_TUNING = {
-    "easy":   {"think_every": 0.5,  "ignore_bad": 0.40, "ability_chance": 0.25, "aim_error": 40},
-    "normal": {"think_every": 0.25, "ignore_bad": 0.15, "ability_chance": 0.60, "aim_error": 20},
-    "hard":   {"think_every": 0.1,  "ignore_bad": 0.0,  "ability_chance": 1.0,  "aim_error": 5},
+    "easy":   {"think_every": 0.5,  "ignore_bad": 0.40, "ability_chance": 0.25, "aim_error": 40, "jump_chance": 0.4},
+    "normal": {"think_every": 0.25, "ignore_bad": 0.15, "ability_chance": 0.60, "aim_error": 20, "jump_chance": 0.8},
+    "hard":   {"think_every": 0.1,  "ignore_bad": 0.0,  "ability_chance": 1.0,  "aim_error": 5,  "jump_chance": 1.0},
 }
 BOT_STEER_DEADZONE = 8          # close enough to a snack: stop, so the bot doesn't jitter
 BOT_REACH_SLACK = 0.05          # seconds of wiggle room when judging "can I get there?"
@@ -212,6 +220,14 @@ class Hamster:
         self.dash_remaining = 0
         self.dash_grace_until = 0      # the landing tick still counts as "in the dash" for catches
         self.slow_until = 0
+        # Jumping
+        self.height = 0                # how far above the floor (0 = standing on the floor)
+        self.prev_height = 0           # height at the start of this tick (for catching mid-air)
+        self.vy = 0                    # upward speed
+        self.bounce_vx = 0             # sideways slide while bouncing off someone's back
+        self.bounces = 0               # bounces in a row
+        self.just_landed = False
+        self.bot_jump_check_at = 0
         self.bot_next_think = 0
         self.bot_target_id = None
         self.bot_mode = "idle"
@@ -235,6 +251,36 @@ class Hamster:
         if self.dash_remaining > 0 and now < self.dash_until:
             return True
         return self.dash_grace_until > 0 and now <= self.dash_grace_until
+
+    def is_airborne(self):
+        return self.height > 0 or self.vy > 0
+
+    def jump(self, now):
+        # Only from the floor, and not while fainted, away, pouncing, or locked after an ability
+        if (self.is_airborne() or self.is_fainted(now) or not self.connected
+                or self.is_dashing(now) or now < self.move_lock_until):
+            return False
+        self.vy = JUMP_VELOCITY
+        self.bounces = 0
+        self.bounce_vx = 0
+        return True
+
+    def _update_vertical(self, dt):
+        # Gravity. Runs even while fainted or away, so nobody stays stuck in the air.
+        self.prev_height = self.height
+        self.just_landed = False
+        if not self.is_airborne():
+            return
+        self.vy -= GRAVITY * dt
+        self.height += self.vy * dt
+        # Sliding off someone's back after a bounce
+        self.x += self.bounce_vx * dt
+        half = self.width / 2
+        self.x = max(half, min(WORLD_WIDTH - half, self.x))
+        if self.height <= 0:
+            self.height = 0
+            self.vy = 0
+            self.just_landed = True   # the Room checks whether we landed on someone
 
     def speed(self, now):
         # The chubbier you are, the slower you go (grandpa's chicken speeds you up)
@@ -261,6 +307,8 @@ class Hamster:
         return self.width / 2 + ITEM_SIZE / 4 + extra
 
     def update(self, dt, now):
+        self._update_vertical(dt)
+
         # Remember the last direction even during a dash or a lock, for the next pounce.
         if self.moving_left and not self.moving_right:
             self.facing = -1
@@ -474,6 +522,7 @@ class Hamster:
             "stored": len(self.stored),
             "dashing": self.is_dashing(now),
             "slowed": self.is_slowed(now),
+            "height": round(self.height, 1),
             "ability_name": ability["name"] if ability else "",
             "ability_icon": ability["icon"] if ability else "",
             "cooldown_left": round(cooldown_left, 2),
@@ -512,6 +561,7 @@ class Room:
         self.next_spawn_at = 0
         self.departed = []   # usernames removed this tick because they left the match
         self.ability_requests = []   # user ids who pressed the ability button since the last tick
+        self.jump_requests = []      # user ids who pressed jump since the last tick
 
         # Things that happened this tick (catches, hits, grandpa...). The browser
         # uses these for score popups, banners, and sounds.
@@ -735,6 +785,8 @@ class Room:
             self._update_bots(now)
             for h in self.players.values():
                 h.update(dt, now)
+            self._handle_landings(now)
+            self._separate_hamsters(now)
             self._spawn_items(now)
             self._update_items(now, dt)
             self._update_grandpa(now, dt)
@@ -786,36 +838,35 @@ class Room:
             old_y = item.y
             item.y += item.speed * dt
 
-            # Did it just reach mouth height this tick?
-            if old_y < FLOOR_Y <= item.y:
-                catcher = self._closest_hamster_under(item, now)
-                if catcher is not None:
-                    if ITEM_TYPES[item.type]["bad"]:
-                        score_before = catcher.round_score
-                        catcher.get_hit(now, self.settings["faint_seconds"])
-                        self.events.append({
-                            "type": "hit", "id": catcher.user_id, "x": round(catcher.x, 1),
-                            "fainted": catcher.is_fainted(now),
-                            "lost": score_before - catcher.round_score,
-                        })
-                    elif catcher.try_store(item.type, now):
-                        self.events.append({
-                            "type": "store", "id": catcher.user_id, "x": round(catcher.x, 1),
-                            "item": item.type, "stored": len(catcher.stored),
-                        })
-                        if item.type == "chicken":
-                            self.events.append({"type": "chicken_caught",
-                                                "username": catcher.username})
-                    else:
-                        catcher.catch(item.type, now)
-                        self.events.append({
-                            "type": "catch", "id": catcher.user_id, "x": round(catcher.x, 1),
-                            "item": item.type, "points": ITEM_TYPES[item.type]["points"],
-                        })
-                        if item.type == "chicken":
-                            self.events.append({"type": "chicken_caught",
-                                                "username": catcher.username})
-                    continue  # item is gone
+            # Did it just reach someone's mouth this tick? (Jumping mouths are higher up.)
+            catcher = self._catcher_for(item, old_y, now)
+            if catcher is not None:
+                if ITEM_TYPES[item.type]["bad"]:
+                    score_before = catcher.round_score
+                    catcher.get_hit(now, self.settings["faint_seconds"])
+                    self.events.append({
+                        "type": "hit", "id": catcher.user_id, "x": round(catcher.x, 1),
+                        "fainted": catcher.is_fainted(now),
+                        "lost": score_before - catcher.round_score,
+                    })
+                elif catcher.try_store(item.type, now):
+                    self.events.append({
+                        "type": "store", "id": catcher.user_id, "x": round(catcher.x, 1),
+                        "item": item.type, "stored": len(catcher.stored),
+                    })
+                    if item.type == "chicken":
+                        self.events.append({"type": "chicken_caught",
+                                            "username": catcher.username})
+                else:
+                    catcher.catch(item.type, now)
+                    self.events.append({
+                        "type": "catch", "id": catcher.user_id, "x": round(catcher.x, 1),
+                        "item": item.type, "points": ITEM_TYPES[item.type]["points"],
+                    })
+                    if item.type == "chicken":
+                        self.events.append({"type": "chicken_caught",
+                                            "username": catcher.username})
+                continue  # item is gone
 
             if item.y < WORLD_HEIGHT + ITEM_SIZE:
                 still_falling.append(item)
@@ -823,17 +874,80 @@ class Room:
                 self.events.append({"type": "chicken_missed"})
         self.items = still_falling
 
-    def _closest_hamster_under(self, item, now):
-        # If two hamsters are under the same item, the one closest to its center gets it
-        best, best_distance = None, None
+    def _separate_hamsters(self, now):
+        # Animals can't stand on top of each other: push overlapping pairs apart,
+        # so it's always clear who is closest to a falling snack.
+        # Fainted, disconnected, jumping, and pouncing animals pass through everyone
+        # (a pounce is still a way to snatch a snack out of a crowd).
+        standing = [h for h in self.players.values()
+                    if not h.is_fainted(now) and h.connected and not h.is_dashing(now)
+                    and not h.is_airborne()]
+        # A few passes per tick, so a pile-up against a wall sorts itself out quickly
+        for _ in range(3):
+            standing.sort(key=lambda h: h.x)
+            for left, right in zip(standing, standing[1:]):
+                min_gap = (left.width + right.width) / 2 * BODY_OVERLAP
+                gap = right.x - left.x
+                if gap < min_gap:
+                    push = (min_gap - gap) / 2   # each one moves half the distance
+                    left.x -= push
+                    right.x += push
+            # Keep everyone inside the kitchen walls
+            for h in standing:
+                half = h.width / 2
+                h.x = max(half, min(WORLD_WIDTH - half, h.x))
+
+    def _catcher_for(self, item, old_y, now):
+        # Who does this item land in this tick? Each animal's mouth is at FLOOR_Y,
+        # minus how high it's jumping. The item counts if it reached that mouth this
+        # tick (also when a jumping mouth rises up into it).
+        # The highest mouth gets it first; if tied, the one closest to the item's center.
+        best, best_key = None, None
         for h in self.players.values():
             if h.is_fainted(now) or not h.connected:
                 continue
+            mouth_before = FLOOR_Y - h.prev_height
+            mouth_now = FLOOR_Y - h.height
+            if not (old_y < mouth_before and item.y >= mouth_now):
+                continue
             distance = abs(item.x - h.x)
-            if distance <= h.catch_reach(now):
-                if best is None or distance < best_distance:
-                    best, best_distance = h, distance
+            if distance > h.catch_reach(now):
+                continue
+            key = (mouth_now, distance)
+            if best is None or key < best_key:
+                best, best_key = h, key
         return best
+
+    def _handle_landings(self, now):
+        # Landed on top of another animal? Bounce back up and slide off their back.
+        for h in self.players.values():
+            if not h.just_landed:
+                continue
+            under = None
+            for other in self.players.values():
+                if (other is h or other.is_airborne() or other.is_fainted(now)
+                        or not other.connected):
+                    continue
+                min_gap = (h.width + other.width) / 2 * BODY_OVERLAP
+                if abs(h.x - other.x) < min_gap:
+                    under = other
+                    break
+            if under is None or h.bounces >= MAX_BOUNCES:
+                h.bounces = 0
+                h.bounce_vx = 0
+                continue
+            # Slide away from the middle of whoever we landed on
+            if h.x > under.x:
+                side = 1
+            elif h.x < under.x:
+                side = -1
+            else:
+                side = h.facing
+            h.vy = BOUNCE_VELOCITY
+            h.bounce_vx = side * BOUNCE_SIDE_SPEED
+            h.bounces += 1
+            self.events.append({"type": "bounce", "id": h.user_id, "x": round(h.x, 1),
+                                "under": under.user_id})
 
     # ---------- Grandpa ----------
     def _plan_grandpa(self, now):
@@ -881,13 +995,23 @@ class Room:
         if user_id not in self.ability_requests:
             self.ability_requests.append(user_id)
 
+    def request_jump(self, user_id):
+        if user_id not in self.jump_requests:
+            self.jump_requests.append(user_id)
+
     def _apply_ability_requests(self, now):
         # Countdown presses are kept so they fire on the first playing tick.
         # A press during the score break should not go off next round.
         if self.status != "playing":
             if self.status != "countdown":
                 self.ability_requests = []
+            self.jump_requests = []   # a jump pressed during the countdown shouldn't fire later
             return
+        for user_id in self.jump_requests:
+            hamster = self.players.get(user_id)
+            if hamster is not None and not hamster.is_bot and hamster.jump(now):
+                self.events.append({"type": "jump", "id": user_id, "x": round(hamster.x, 1)})
+        self.jump_requests = []
         requested = self.ability_requests
         self.ability_requests = []
         for user_id in requested:
@@ -990,6 +1114,32 @@ class Room:
                 hamster.bot_next_think = now + tuning["think_every"]
                 self._bot_decide(hamster, now, tuning)
             self._bot_apply_move(hamster, now, tuning)
+            self._bot_maybe_jump(hamster, now, tuning)
+
+    def _bot_maybe_jump(self, hamster, now, tuning):
+        # Jump over whoever is standing between the bot and where it wants to go.
+        if hamster.is_airborne() or now < hamster.bot_jump_check_at:
+            return
+        if hamster.moving_right == hamster.moving_left:
+            return   # not trying to go anywhere
+        direction = 1 if hamster.moving_right else -1
+        target = self._item_by_id(hamster.bot_target_id)
+        for other in self.players.values():
+            if (other is hamster or other.is_airborne() or other.is_fainted(now)
+                    or not other.connected):
+                continue
+            ahead = (other.x - hamster.x) * direction
+            min_gap = (hamster.width + other.width) / 2 * BODY_OVERLAP
+            if not 0 < ahead < min_gap + 15:
+                continue
+            # Chasing: only jump if the snack is past them. Dodging: always get over them.
+            if hamster.bot_mode == "chase" and target is not None:
+                if (target.x - other.x) * direction <= 0:
+                    continue
+            hamster.bot_jump_check_at = now + 0.4   # don't re-roll every single tick
+            if random.random() < tuning.get("jump_chance", 0.8) and hamster.jump(now):
+                self.events.append({"type": "jump", "id": hamster.user_id, "x": round(hamster.x, 1)})
+            return
 
     def _bot_decide(self, hamster, now, tuning):
         self._forget_old_bot_errors(hamster)

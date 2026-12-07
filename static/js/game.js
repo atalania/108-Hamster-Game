@@ -55,6 +55,9 @@ function drawHamsters(hamsters) {
         const height = 50 + (h.width - 60) * 0.3;
         el.style.height = height + "px";
         el.style.top = (FLOOR_Y + 25 - height) + "px";
+        // Jumping: lift the animal up off the floor
+        el.style.transform = h.height > 0 ? "translateY(" + (-h.height) + "px)" : "";
+        el.classList.toggle("airborne", h.height > 0);
 
         // Pick the right picture, e.g. /static/assets/cat/cat_gray_catch.png
         const src = "/static/assets/" + h.animal + "/" + h.animal + "_" + h.color + "_" + h.pose + ".png";
@@ -106,7 +109,7 @@ function makeHamster(h) {
     img.className = "hamster-sprite";
     const name = document.createElement("span");
     name.className = "hamster-name";
-    name.textContent = displayName(h);   // textContent = safe from XSS
+    name.textContent = floorName(h);   // textContent = safe from XSS
 
     const badge = document.createElement("span");
     badge.className = "pouch-badge";
@@ -120,6 +123,13 @@ function makeHamster(h) {
 
 function displayName(player) {
     return (player.is_bot ? "🤖 " : "") + player.username;
+}
+
+// The short label under each animal: the 🤖 already says it's a bot,
+// so "Bot Mochi" becomes "🤖 Mochi" (long names still get cut off by CSS)
+function floorName(player) {
+    if (player.is_bot) return "🤖 " + player.username.replace(/^Bot /, "");
+    return player.username;
 }
 
 function drawItems(items) {
@@ -345,7 +355,8 @@ function handleEvents(events, hamsters) {
 
         if (e.type === "catch") {
             const big = e.points >= 10;
-            popup(e.x, "+" + e.points, big ? "big" : "");
+            popup(e.x, "+" + e.points, (big ? "big " : "") + (isMe ? "mine" : ""));
+            chomp(e.id);
             if (isMe) playSound(big ? "golden" : "catch");
 
         } else if (e.type === "hit") {
@@ -400,8 +411,24 @@ function handleEvents(events, hamsters) {
 
         } else if (e.type === "slowed") {
             playSound("slowed");
+
+        } else if (e.type === "jump") {
+            if (isMe) playSound("jump");
+
+        } else if (e.type === "bounce") {
+            chomp(e.under);   // whoever got landed on gets squished a little
+            if (isMe || e.under === MY_USER_ID) playSound("bounce");
         }
     });
+}
+
+// Squash-and-bounce whoever caught the food
+function chomp(id) {
+    const el = hamsterEls[id];
+    if (!el) return;
+    el.classList.remove("chomp");
+    void el.offsetWidth;   // restart the animation if they catch twice quickly
+    el.classList.add("chomp");
 }
 
 function spawnBarkRing(x, radius) {
@@ -518,6 +545,8 @@ const SOUNDS = {
     pounce:     [[220, 0, 0.06, "triangle", 880], [440, 0.06, 0.12, "sine"]],
     bark:       [[180, 0, 0.1, "square"], [120, 0.08, 0.16, "triangle"], [90, 0.18, 0.14, "square"]],
     slowed:     [[392, 0, 0.16, "sine", 196]],
+    jump:       [[300, 0, 0.14, "sine", 700]],
+    bounce:     [[500, 0, 0.1, "triangle", 900], [700, 0.08, 0.08, "triangle", 1100]],
     victory:    [[523, 0, 0.12, "square"], [659, 0.12, 0.12, "square"], [784, 0.24, 0.12, "square"],
                  [1047, 0.36, 0.25, "square"], [784, 0.62, 0.12, "square"], [1047, 0.74, 0.5, "square"]],
 };
@@ -541,10 +570,46 @@ function getAudio() {
     return audioContext;
 }
 
+const SOUND_FILES = {
+    pouch_open: "/static/assets/sounds/hamster_pouch.mp3",   // hamster's Cheek Pouch
+    pounce:     "/static/assets/sounds/cat_pounce.mp3",      // cat's Pounce (e.g. a meow)
+    bark:       "/static/assets/sounds/dog_bark.mp3",        // dog's Bark
+};
+const SOUND_FILE_VOLUME = 0.5;   // 0 = silent, 1 = full volume
+const loadedSoundFiles = {};      // sound name -> decoded audio, once it's loaded
+
+function loadSoundFiles() {
+    const ctx = getAudio();
+    if (!ctx) return;
+    Object.entries(SOUND_FILES).forEach(([name, url]) => {
+        fetch(url)
+            .then((response) => {
+                if (!response.ok) throw new Error("no file");   // not added yet: keep the beep
+                return response.arrayBuffer();
+            })
+            .then((data) => ctx.decodeAudioData(data))
+            .then((audio) => { loadedSoundFiles[name] = audio; })
+            .catch(() => {});
+    });
+}
+
+function playSoundFile(ctx, name) {
+    const source = ctx.createBufferSource();
+    const volume = ctx.createGain();
+    source.buffer = loadedSoundFiles[name];
+    volume.gain.value = SOUND_FILE_VOLUME;
+    source.connect(volume).connect(ctx.destination);
+    source.start();
+}
+
 function playSound(name) {
     if (muted || !SOUNDS[name]) return;
     const ctx = getAudio();
     if (!ctx || ctx.state !== "running") return;
+    if (loadedSoundFiles[name]) {
+        playSoundFile(ctx, name);
+        return;
+    }
     const start = ctx.currentTime;
     SOUNDS[name].forEach(([freq, delay, length, wave, slideTo]) => {
         const osc = ctx.createOscillator();
@@ -587,6 +652,7 @@ updateSoundButton();
 // Unlock sound on the first key press or tap
 document.addEventListener("keydown", getAudio, { once: true });
 document.addEventListener("pointerdown", getAudio, { once: true });
+loadSoundFiles();
 
 // ---------- Background music ----------
 const bgm = document.getElementById("bgm");
@@ -626,10 +692,13 @@ function setKey(direction, pressed) {
 document.addEventListener("keydown", (e) => {
     if (e.key === "ArrowLeft" || e.key === "a" || e.key === "A") setKey("left", true);
     if (e.key === "ArrowRight" || e.key === "d" || e.key === "D") setKey("right", true);
-    // Space or Shift uses the ability. Ignore the keyboard's auto-repeat.
-    if (e.key === " " || e.code === "Space" || e.key === "Shift") {
-        if (!e.repeat) socket.emit("ability");
+    // Space jumps, X uses the ability. Ignore the keyboard's auto-repeat.
+    if (e.key === " " || e.code === "Space") {
+        if (!e.repeat) socket.emit("jump");
         e.preventDefault();
+    }
+    if (e.key === "x" || e.key === "X") {
+        if (!e.repeat) socket.emit("ability");
     }
     if (e.key.startsWith("Arrow") || e.key === " ") e.preventDefault();   // don't scroll the page
 });
@@ -651,6 +720,13 @@ window.addEventListener("blur", () => {
     btn.addEventListener("pointerdown", () => setKey(direction, true));
     btn.addEventListener("pointerup", () => setKey(direction, false));
     btn.addEventListener("pointerleave", () => setKey(direction, false));
+});
+
+const jumpBtn = document.getElementById("jump-btn");
+jumpBtn.addEventListener("pointerdown", (e) => {
+    e.preventDefault();
+    socket.emit("jump");
+    jumpBtn.blur();   // so the next Space press doesn't also "click" the button
 });
 
 const abilityBtn = document.getElementById("ability-btn");

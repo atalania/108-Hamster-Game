@@ -195,6 +195,19 @@ def on_ability(data=None):
         room.request_ability(current_user.id)
 
 
+@socketio.on("jump")
+def on_jump(data=None):
+    # Same idea as "ability": the browser asks, the server decides if it can jump.
+    with rooms_lock:
+        room = rooms.get(user_rooms.get(current_user.id))
+        if room is None:
+            return
+        hamster = room.players.get(current_user.id)
+        if hamster is None or not hamster.connected or hamster.is_bot:
+            return
+        room.request_jump(current_user.id)
+
+
 @socketio.on("input")
 def on_input(data):
     # data looks like {"left": true, "right": false}
