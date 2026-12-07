@@ -21,13 +21,15 @@ FLOOR_Y = 440              # items that reach this height land in a hamster's mo
 ITEM_SIZE = 40
 
 TICK_RATE = 20             # game updates per second
-ROUND_SECONDS = 30
+ROUND_SECONDS = 15
 FIRST_COUNTDOWN_SECONDS = 5  # a bit longer, so everyone's game page has time to load
 COUNTDOWN_SECONDS = 3
-BREAK_SECONDS = 5          # pause between rounds to show the scores
-# Closing the lobby page and opening the game page disconnects for a moment,
-# so a mid-game drop waits this long before that hamster is actually removed.
-DISCONNECT_GRACE_SECONDS = 8
+BREAK_SECONDS = 3          # pause between rounds to show the scores
+# Closing the lobby page and opening the game page disconnects for a moment.
+# A refresh or a laggy socket reconnect takes longer than that hop, so the
+# hamster stays in the match long enough for the same browser to claim it
+# again instead of being removed.
+DISCONNECT_GRACE_SECONDS = 60
 
 START_HEARTS = 3
 FAINT_SECONDS = 3
@@ -59,6 +61,12 @@ GRANDPA_MARGIN = 70        # keep him this far from the side walls
 # Grandpa's fried chicken: points like a golden seed, plus a speed boost
 BOOST_SECONDS = 4
 BOOST_MULTIPLIER = 1.5
+
+# Frenzy: the second half of the final round. "Dinner's served!"
+FRENZY_AT = 0.5             # starts halfway through the last round
+FRENZY_POINT_MULT = 2       # good food is worth double
+FRENZY_SPEED_MULT = 1.55    # food falls faster
+FRENZY_SPAWN_MULT = 0.75    # slightly more food (shorter gap between spawns)
 
 # ---------- Abilities ----------
 # Each animal has one ability. Cooldowns and these effects all reset every round.
@@ -178,6 +186,7 @@ class Hamster:
         self.connected = True
         self.socket_id = None          # which browser tab is playing this hamster
         self.disconnected_at = None    # time.time() when they dropped, or None
+        self.last_input_seq = 0        # last input/jump number this browser sent
         self.moving_left = False
         self.moving_right = False
         self.facing = 1                # 1 = right, -1 = left. Pounce uses the last direction.
@@ -365,9 +374,11 @@ class Hamster:
         self.dash_speed = 0
         self.dash_grace_until = 0
 
-    def catch(self, item_type, now):
+    def catch(self, item_type, now, points=None):
         self.last_catch_at = now
-        self.round_score += ITEM_TYPES[item_type]["points"]
+        if points is None:
+            points = ITEM_TYPES[item_type]["points"]
+        self.round_score += points
         self.food_caught += 1
         self.width = min(MAX_WIDTH, self.width + GROW_PER_CATCH)
         if item_type == "chicken":
@@ -387,14 +398,14 @@ class Hamster:
             self.boost_until = now + BOOST_SECONDS
         return True
 
-    def bank_pouch(self):
+    def bank_pouch(self, point_multiplier=1):
         """Turn stored snacks into points. Returns (count, points) or (0, 0)."""
         if not self.stored:
             self.pouch_open_until = 0
             return 0, 0
         points = 0
         for item_type in self.stored:
-            points += ITEM_TYPES[item_type]["points"] + POUCH_BONUS_POINTS
+            points += (ITEM_TYPES[item_type]["points"] + POUCH_BONUS_POINTS) * point_multiplier
         count = len(self.stored)
         self.stored = []
         self.pouch_open_until = 0
@@ -523,6 +534,10 @@ class Hamster:
             "dashing": self.is_dashing(now),
             "slowed": self.is_slowed(now),
             "height": round(self.height, 1),
+            "vy": round(self.vy, 1),
+            "speed": round(self.speed(now), 1),
+            "locked": now < self.move_lock_until,
+            "input_seq": self.last_input_seq,
             "ability_name": ability["name"] if ability else "",
             "ability_icon": ability["icon"] if ability else "",
             "cooldown_left": round(cooldown_left, 2),
@@ -548,6 +563,9 @@ class Room:
         self.host_id = host_id
         self.settings = dict(DEFAULT_SETTINGS)
         self.players = {}       # user id -> Hamster
+        # Humans moving from the results screen back to this same lobby. A disconnect
+        # in that moment keeps their seat (and their animal) instead of removing them.
+        self.holding_seats = set()
 
         # status: "lobby" -> "countdown" -> "playing" -> "round_break" -> ... -> "over"
         self.status = "lobby"
@@ -574,6 +592,9 @@ class Room:
         self.grandpa_leaves_at = 0
         self.chicken_drop_at = 0
         self.chicken_dropped = False
+
+        # Frenzy is only the second half of the final round
+        self.frenzy = False
 
     # ---------- Lobby ----------
     def human_count(self):
@@ -651,6 +672,7 @@ class Room:
 
     def remove_player(self, user_id):
         self.players.pop(user_id, None)
+        self.holding_seats.discard(user_id)
         if self.host_id == user_id:
             # Pass the host to a human. A bot never hosts.
             for hamster in self.players.values():
@@ -720,6 +742,42 @@ class Room:
         self.phase_ends_at = now + self.opening_countdown()
         self._reset_hamsters()
 
+    def reset_for_next_lobby(self):
+        """Match is over. Keep this room's players, bots, and settings for another game.
+
+        Animals and colors stay locked in, so the host can start again without everyone
+        re-picking. Scores and round state start clean.
+        """
+        self.status = "lobby"
+        self.round_number = 0
+        self.phase_ends_at = 0
+        self.round_started_at = 0
+        self.started_at = None
+        self.items = []
+        self.next_spawn_at = 0
+        self.departed = []
+        self.ability_requests = []
+        self.jump_requests = []
+        self.events = []
+        self.grandpa_x = None
+        self.grandpa_dir = 1
+        self.grandpa_arrives_at = 0
+        self.grandpa_leaves_at = 0
+        self.chicken_drop_at = 0
+        self.chicken_dropped = False
+        self.frenzy = False
+        self.holding_seats = set()
+        for hamster in self.players.values():
+            hamster.total_score = 0
+            hamster.food_caught = 0
+            hamster.hits_taken = 0
+            hamster.best_round_score = 0
+            hamster.last_catch_at = -10
+            hamster.last_hit_at = -10
+            hamster.moving_left = False
+            hamster.moving_right = False
+            hamster.reset_for_round(0, 1)
+
     def _reset_hamsters(self):
         hamsters = list(self.players.values())
         for i, h in enumerate(hamsters):
@@ -745,6 +803,9 @@ class Room:
         hamster.connected = True
         hamster.disconnected_at = None
         hamster.socket_id = socket_id
+        # A reloaded page starts its input numbers over. Clearing this here
+        # means the new page's first jump isn't treated as already confirmed.
+        hamster.last_input_seq = 0
 
     def _drop_leavers(self, now):
         """Remove hamsters whose player didn't come back within the grace period."""
@@ -787,6 +848,7 @@ class Room:
                 h.update(dt, now)
             self._handle_landings(now)
             self._separate_hamsters(now)
+            self._update_frenzy(now)
             self._spawn_items(now)
             self._update_items(now, dt)
             self._update_grandpa(now, dt)
@@ -796,6 +858,7 @@ class Room:
                 self._bank_pouches(now, force=True)
                 self.items = []
                 self.grandpa_x = None
+                self.frenzy = False
                 for h in self.players.values():
                     h.total_score += h.round_score
                     h.best_round_score = max(h.best_round_score, h.round_score)
@@ -827,10 +890,14 @@ class Room:
         x = random.uniform(ITEM_SIZE, WORLD_WIDTH - ITEM_SIZE)
         # (Food now falls from the table edge, a shorter drop, so it moves a bit slower)
         speed = random.uniform(130, 180) + 130 * progress
+        gap = (0.7 - 0.4 * progress) / max(1, len(self.players) ** 0.5)
+        if self.frenzy:
+            speed *= FRENZY_SPEED_MULT
+            gap *= FRENZY_SPAWN_MULT
 
         self.items.append(FallingItem(self.next_item_id, item_type, x, speed))
         self.next_item_id += 1
-        self.next_spawn_at = now + (0.7 - 0.4 * progress) / max(1, len(self.players) ** 0.5)
+        self.next_spawn_at = now + gap
 
     def _update_items(self, now, dt):
         still_falling = []
@@ -858,10 +925,11 @@ class Room:
                         self.events.append({"type": "chicken_caught",
                                             "username": catcher.username})
                 else:
-                    catcher.catch(item.type, now)
+                    points = self._points_for(item.type)
+                    catcher.catch(item.type, now, points)
                     self.events.append({
                         "type": "catch", "id": catcher.user_id, "x": round(catcher.x, 1),
-                        "item": item.type, "points": ITEM_TYPES[item.type]["points"],
+                        "item": item.type, "points": points,
                     })
                     if item.type == "chicken":
                         self.events.append({"type": "chicken_caught",
@@ -989,6 +1057,30 @@ class Room:
             self.chicken_dropped = True
             self.events.append({"type": "chicken_dropped"})
 
+    # ---------- Frenzy ----------
+    def _points_for(self, item_type):
+        points = ITEM_TYPES[item_type]["points"]
+        if self.frenzy:
+            points *= FRENZY_POINT_MULT
+        return points
+
+    def _update_frenzy(self, now):
+        # Only the final round, and only once it is halfway over.
+        if self.frenzy or self.round_number < self.settings["rounds"]:
+            return
+        length = self.settings["round_seconds"]
+        if length <= 0:
+            return
+        if (now - self.round_started_at) / length < FRENZY_AT:
+            return
+        self.frenzy = True
+        for item in self.items:
+            item.speed *= FRENZY_SPEED_MULT
+        wait = self.next_spawn_at - now
+        if wait > 0:
+            self.next_spawn_at = now + wait * FRENZY_SPAWN_MULT
+        self.events.append({"type": "frenzy_start"})
+
     def request_ability(self, user_id):
         # The button press arrives between ticks. Apply it on the next update so
         # the popup/sound event isn't wiped when the tick starts.
@@ -1029,7 +1121,8 @@ class Room:
                 continue
             if not force and not hamster.stored and open_until == 0:
                 continue
-            count, points = hamster.bank_pouch()
+            count, points = hamster.bank_pouch(
+                FRENZY_POINT_MULT if self.frenzy else 1)
             if count:
                 self.events.append({
                     "type": "pouch_bank", "id": hamster.user_id, "x": round(hamster.x, 1),
@@ -1402,6 +1495,7 @@ class Room:
             "hamsters": [h.to_dict(now) for h in self.players.values()],
             "items": [i.to_dict() for i in self.items],
             "grandpa": None if self.grandpa_x is None else {"x": round(self.grandpa_x, 1)},
+            "frenzy": self.frenzy,
             "events": self.events,
         }
 

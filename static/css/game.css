@@ -101,8 +101,8 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    transition: left 0.05s linear, width 0.15s ease-out, height 0.15s ease-out, top 0.15s ease-out,
-                transform 0.05s linear;
+    /* Position is set every frame from game.js (prediction / interpolation).
+       A CSS transition here would lag behind that and feel like extra delay. */
     z-index: 5;
 }
 
@@ -177,6 +177,11 @@
 
 .overlay.visible {
     display: flex;
+    overflow-y: auto;
+}
+
+.overlay.results {
+    background: rgba(61, 43, 31, 0.88);
 }
 
 .overlay big {
@@ -406,6 +411,19 @@
     color: #a3511b;
 }
 
+.banner.frenzy {
+    background: #ff6b3d;
+    border-color: #9c2b12;
+    color: #fff8ec;
+    font-size: 28px;
+}
+
+#world.frenzy {
+    box-shadow:
+        inset 0 0 0 10px rgba(255, 70, 20, 0.55),
+        inset 0 0 70px rgba(255, 50, 10, 0.35);
+}
+
 @keyframes banner-pop {
     0%   { transform: translateX(-50%) scale(0.4); opacity: 0; }
     70%  { transform: translateX(-50%) scale(1.12); opacity: 1; }
@@ -522,9 +540,9 @@
     color: #7a4b2a;
 }
 
-.place-1 .podium-block { height: 100px; background: #ffd34d; }
-.place-2 .podium-block { height: 72px;  background: #e3e3e3; }
-.place-3 .podium-block { height: 50px;  background: #e8a26b; }
+.place-1 .podium-block { height: 72px; background: #ffd34d; }
+.place-2 .podium-block { height: 52px; background: #e3e3e3; }
+.place-3 .podium-block { height: 36px; background: #e8a26b; }
 
 .podium-rest {
     margin: 8px 0 0;
@@ -533,9 +551,24 @@
     font-size: 16px;
 }
 
+.overlay-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 4px;
+    margin-top: 6px;
+}
+
+.overlay-note {
+    font-size: 15px;
+    font-weight: 600;
+    margin: 6px 20px 0;
+    max-width: 640px;
+}
+
 .overlay .button {
     font-size: 18px;
-    margin-top: 10px;
+    margin-top: 6px;
 }
 
 /* ----- Confetti ----- */
