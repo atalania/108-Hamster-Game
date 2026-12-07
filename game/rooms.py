@@ -12,6 +12,8 @@ import string
 import threading
 from datetime import datetime
 
+from models import ANIMALS, HAMSTER_COLORS
+
 # ---------- Tuning ----------
 WORLD_WIDTH = 800          # the game world is 800 x 500 "units"; the browser scales it
 WORLD_HEIGHT = 500
@@ -84,10 +86,14 @@ def make_room_code():
 
 
 class Hamster:
-    def __init__(self, user_id, username, color):
+    def __init__(self, user_id, username, color=None, animal=None):
         self.user_id = user_id
         self.username = username
         self.color = color
+        self.animal = animal
+        self.confirmed = False          # lobby pick is locked in
+        self.last_catch_at = -10       # when they last caught something
+        self.last_hit_at = -10         # when they last got hit
         self.connected = True
         self.socket_id = None          # which browser tab is playing this hamster
         self.disconnected_at = None    # time.time() when they dropped, or None
@@ -132,12 +138,14 @@ class Hamster:
         half = self.width / 2
         self.x = max(half, min(WORLD_WIDTH - half, self.x))
 
-    def catch(self, item_type):
+    def catch(self, item_type, now):
+        self.last_catch_at = now
         self.round_score += ITEM_TYPES[item_type]["points"]
         self.food_caught += 1
         self.width = min(MAX_WIDTH, self.width + GROW_PER_CATCH)
 
     def get_hit(self, now, faint_seconds=FAINT_SECONDS):
+        self.last_hit_at = now
         self.hits_taken += 1
         self.hearts -= 1
         if self.hearts <= 0:
@@ -146,6 +154,15 @@ class Hamster:
             self.round_score = max(0, self.round_score - FAINT_PENALTY)
             self.hearts = START_HEARTS
 
+    def pose(self, now):
+        if self.is_fainted(now):
+            return "faint"
+        if now - self.last_hit_at < 0.4:
+            return "flinch"
+        if now - self.last_catch_at < 0.3:
+            return "catch"
+        return "idle"
+        
     def to_dict(self, now):
         return {
             "id": self.user_id,
@@ -158,6 +175,8 @@ class Hamster:
             "connected": self.connected,
             "round_score": self.round_score,
             "total_score": self.total_score,
+            "animal": self.animal,
+            "pose": self.pose(now),
         }
 
 
@@ -197,7 +216,63 @@ class Room:
         return len(self.players) >= self.settings["max_players"]
 
     def add_player(self, user):
-        self.players[user.id] = Hamster(user.id, user.username, user.hamster_color)
+        # Animal and color are chosen in the lobby, not copied from the profile.
+        self.players[user.id] = Hamster(user.id, user.username)
+
+    def set_character(self, user_id, animal, color, confirm):
+        """Update a lobby pick. Confirming locks that animal+color so nobody else can take it.
+
+        Returns an error message, or None.
+        """
+        hamster = self.players.get(user_id)
+        if hamster is None or self.status != "lobby":
+            return "You're not in a lobby."
+
+        animal = self._choice(animal, ANIMALS)
+        color = self._choice(color, HAMSTER_COLORS)
+        if animal is False:
+            return "Pick a hamster, cat, or dog."
+        if color is False:
+            return "That color isn't available."
+
+        if confirm:
+            if not animal or not color:
+                return "Pick an animal and a color first."
+            if self._combo_taken(user_id, animal, color):
+                return "That " + color + " " + animal + " is already taken."
+            hamster.animal = animal
+            hamster.color = color
+            hamster.confirmed = True
+            return None
+
+        hamster.animal = animal
+        hamster.color = color
+        hamster.confirmed = False
+        return None
+
+    @staticmethod
+    def _choice(value, allowed):
+        if value is None or value == "":
+            return None
+        if not isinstance(value, str):
+            return False
+        value = value.strip().lower()
+        if value not in allowed:
+            return False
+        return value
+
+    def _combo_taken(self, user_id, animal, color):
+        for other in self.players.values():
+            if other.user_id == user_id or not other.confirmed:
+                continue
+            if other.animal == animal and other.color == color:
+                return True
+        return False
+
+    def all_confirmed(self):
+        return bool(self.players) and all(
+            h.confirmed and h.animal and h.color for h in self.players.values()
+        )
 
     def remove_player(self, user_id):
         self.players.pop(user_id, None)
@@ -233,8 +308,14 @@ class Room:
         return {
             "code": self.code,
             "host_id": self.host_id,
-            "players": [{"id": h.user_id, "username": h.username, "hamster_color": h.color}
-                        for h in self.players.values()],
+            "players": [{
+                "id": h.user_id,
+                "username": h.username,
+                "animal": h.animal,
+                "color": h.color,
+                "hamster_color": h.color,
+                "confirmed": h.confirmed,
+            } for h in self.players.values()],
             "settings": self.settings,
         }
 
@@ -357,7 +438,7 @@ class Room:
                     if ITEM_TYPES[item.type]["bad"]:
                         catcher.get_hit(now, self.settings["faint_seconds"])
                     else:
-                        catcher.catch(item.type)
+                        catcher.catch(item.type, now)
                     continue  # item is gone
 
             if item.y < WORLD_HEIGHT + ITEM_SIZE:

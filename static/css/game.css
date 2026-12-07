@@ -36,7 +36,8 @@
     width: 800px;
     height: 500px;
     transform-origin: top left;
-    background: linear-gradient(#fbe9cf 0%, #fbe9cf 80%, #d9b48a 80%);  /* wall + floor */
+    background: url("/static/assets/kitchen.png") center / cover;
+    image-rendering: pixelated;
     overflow: hidden;
 }
 
@@ -68,17 +69,12 @@
 /* ----- Hamsters ----- */
 .hamster {
     position: absolute;
-    border-radius: 40px 40px 18px 18px;
-    border: 3px solid rgba(0, 0, 0, 0.15);
     display: flex;
     align-items: center;
     justify-content: center;
-    transition: left 0.05s linear, width 0.15s ease-out;  /* smooths out the 20 updates/sec */
+    transition: left 0.05s linear, width 0.15s ease-out, height 0.15s ease-out, top 0.15s ease-out;
 }
 
-.hamster.me {
-    border-color: #f29f4b;
-}
 
 .hamster.fainted {
     opacity: 0.5;
@@ -89,13 +85,10 @@
     filter: grayscale(0.85);
 }
 
-.hamster-face {
-    font-size: 28px;
-}
 
 .hamster-name {
     position: absolute;
-    top: 52px;
+    bottom: -20px;
     font-size: 13px;
     font-weight: bold;
     white-space: nowrap;
@@ -172,6 +165,22 @@
     border-radius: 14px;
     background: #e9d8c0;
     touch-action: none;
+}
+
+.hamster-sprite,
+.item img {
+    width: 100%;
+    height: 100%;
+    image-rendering: pixelated;   /* keeps pixel art sharp instead of blurry */
+}
+
+/* Mark your own animal with a little arrow above its head */
+.hamster.me::before {
+    content: "▼";
+    position: absolute;
+    top: -22px;
+    color: #f29f4b;
+    font-size: 16px;
 }
 
 /* Hide the touch buttons on computers with a mouse */

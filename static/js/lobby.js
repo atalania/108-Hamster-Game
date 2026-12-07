@@ -31,23 +31,31 @@ document.getElementById("leave-btn").addEventListener("click", () => {
     showNoRoom();
 });
 
+const ANIMAL_EMOJI = { hamster: "🐹", cat: "🐱", dog: "🐶" };
+
+document.getElementById("confirm-character-btn").addEventListener("click", () => {
+    const mine = myPlayer();
+    if (!mine) return;
+    socket.emit("select_character", { animal: mine.animal, color: mine.color, confirm: true });
+});
+
+document.getElementById("change-character-btn").addEventListener("click", () => {
+    const mine = myPlayer();
+    if (!mine) return;
+    socket.emit("select_character", { animal: mine.animal, color: mine.color, confirm: false });
+});
+
 // ----- Receiving -----
 socket.on("room_update", (room) => {
-    // room = {code, host_id, players: [{id, username, hamster_color}], settings}
+    // room = {code, host_id, players: [{id, username, animal, color, confirmed}], settings}
     errorText.textContent = "";
+    currentRoom = room;
     noRoomSection.classList.add("hidden");
     inRoomSection.classList.remove("hidden");
 
     document.getElementById("room-code").textContent = room.code;
-
-    const list = document.getElementById("player-list");
-    list.innerHTML = "";
-    room.players.forEach((player) => {
-        const li = document.createElement("li");
-        // textContent (not innerHTML) so usernames can't inject HTML
-        li.textContent = "🐹 " + player.username + (player.id === room.host_id ? " 👑" : "");
-        list.appendChild(li);
-    });
+    renderPlayers(room);
+    renderCharacterPicker(room);
 
     currentSettings = room.settings;
     document.getElementById("settings-text").textContent =
@@ -58,7 +66,10 @@ socket.on("room_update", (room) => {
         room.settings.faint_seconds + "s faint";
 
     const amHost = room.host_id === MY_USER_ID;
+    const allReady = room.players.length > 0 && room.players.every((player) => player.confirmed);
     document.getElementById("start-btn").classList.toggle("hidden", !amHost);
+    document.getElementById("start-btn").disabled = !allReady;
+    document.getElementById("ready-hint").classList.toggle("hidden", !amHost || allReady);
     document.getElementById("waiting-text").classList.toggle("hidden", amHost);
     document.getElementById("host-settings").classList.toggle("hidden", !amHost);
     if (amHost) fillTimeSettings(room.settings);
@@ -78,7 +89,130 @@ socket.on("game_starting", (data) => {
 });
 
 let currentSettings = null;
+let currentRoom = null;
 let fillingTimeSettings = false;
+
+function myPlayer() {
+    if (!currentRoom) return null;
+    return currentRoom.players.find((player) => player.id === MY_USER_ID) || null;
+}
+
+function comboTaken(animal, color) {
+    if (!currentRoom || !animal || !color) return false;
+    return currentRoom.players.some((player) =>
+        player.id !== MY_USER_ID && player.confirmed && player.animal === animal && player.color === color
+    );
+}
+
+function renderPlayers(room) {
+    const list = document.getElementById("player-list");
+    list.innerHTML = "";
+    room.players.forEach((player) => {
+        const li = document.createElement("li");
+        li.className = "player-row";
+
+        if (player.animal && player.color) {
+            const img = document.createElement("img");
+            img.className = "player-preview";
+            img.alt = "";
+            img.src = spriteSrc(player.animal, player.color);
+            li.appendChild(img);
+        } else {
+            const mark = document.createElement("span");
+            mark.textContent = "🐾";
+            li.appendChild(mark);
+        }
+
+        const name = document.createElement("span");
+        name.textContent = player.username + (player.id === room.host_id ? " 👑" : "");
+
+        const status = document.createElement("span");
+        status.className = "player-status";
+        if (player.confirmed) {
+            status.textContent = player.color + " " + player.animal;
+        } else if (player.animal || player.color) {
+            status.textContent = "still choosing";
+        } else {
+            status.textContent = "hasn't picked yet";
+        }
+
+        li.append(name, status);
+        list.appendChild(li);
+    });
+}
+
+function renderCharacterPicker(room) {
+    const mine = room.players.find((player) => player.id === MY_USER_ID);
+    const locked = !!(mine && mine.confirmed);
+    const animal = mine ? mine.animal : null;
+    const color = mine ? mine.color : null;
+    const taken = comboTaken(animal, color);
+
+    const animalPicker = document.getElementById("animal-picker");
+    animalPicker.innerHTML = "";
+    ANIMALS.forEach((name) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "animal-option" + (name === animal ? " selected" : "");
+        button.disabled = locked;
+        const emoji = document.createElement("span");
+        emoji.textContent = ANIMAL_EMOJI[name] || "🐾";
+        const label = document.createElement("span");
+        label.textContent = name;
+        button.append(emoji, label);
+        button.addEventListener("click", () => {
+            socket.emit("select_character", { animal: name, color: color, confirm: false });
+        });
+        animalPicker.appendChild(button);
+    });
+
+    const colorPicker = document.getElementById("color-picker");
+    colorPicker.innerHTML = "";
+    Object.keys(COLORS).forEach((name) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "color-swatch" + (name === color ? " selected" : "");
+        button.style.background = COLORS[name];
+        button.title = name;
+        const unavailable = animal && comboTaken(animal, name);
+        if (unavailable) button.classList.add("taken");
+        button.disabled = locked || unavailable;
+        button.addEventListener("click", () => {
+            socket.emit("select_character", { animal: animal, color: name, confirm: false });
+        });
+        colorPicker.appendChild(button);
+    });
+
+    const preview = document.getElementById("character-preview");
+    const previewImg = document.getElementById("character-preview-img");
+    const status = document.getElementById("character-status");
+    if (animal && color) {
+        preview.classList.remove("hidden");
+        previewImg.src = spriteSrc(animal, color);
+        previewImg.alt = color + " " + animal;
+    } else {
+        preview.classList.add("hidden");
+        previewImg.removeAttribute("src");
+    }
+
+    if (locked) {
+        status.textContent = "You're a " + color + " " + animal + ". Change if you want a different one.";
+    } else if (animal && color && taken) {
+        status.textContent = "That " + color + " " + animal + " is already taken.";
+    } else if (animal && color) {
+        status.textContent = "This " + color + " " + animal + " is open. Confirm to lock it in.";
+    } else {
+        status.textContent = "Choose an animal and a color.";
+    }
+
+    document.getElementById("confirm-character-btn").classList.toggle("hidden", locked);
+    document.getElementById("confirm-character-btn").disabled = locked || !animal || !color || taken;
+    document.getElementById("change-character-btn").classList.toggle("hidden", !locked);
+}
+
+function spriteSrc(animal, color) {
+    return "/static/assets/" + animal + "/" + animal + "_" + color + "_idle.png";
+}
 
 function fillTimeSettings(settings) {
     fillingTimeSettings = true;

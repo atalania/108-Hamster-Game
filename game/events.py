@@ -128,11 +128,33 @@ def on_update_settings(data):
         emit("room_update", room.lobby_dict(), to=room.code)
 
 
+@socketio.on("select_character")
+def on_select_character(data):
+    data = data or {}
+    with rooms_lock:
+        room = rooms.get(user_rooms.get(current_user.id))
+        if room is None or room.status != "lobby":
+            return
+        message = room.set_character(
+            current_user.id,
+            data.get("animal"),
+            data.get("color"),
+            bool(data.get("confirm")),
+        )
+        if message:
+            emit("lobby_error", {"message": message})
+            return
+        emit("room_update", room.lobby_dict(), to=room.code)
+
+
 @socketio.on("start_game")
 def on_start_game(data=None):
     with rooms_lock:
         room = rooms.get(user_rooms.get(current_user.id))
         if room is None or room.host_id != current_user.id or room.status != "lobby":
+            return
+        if not room.all_confirmed():
+            emit("lobby_error", {"message": "Everyone needs to confirm an animal and a color first."})
             return
         # (Starting alone is allowed - it works as solo practice mode.)
         room.start_match(time.time())

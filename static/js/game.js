@@ -10,15 +10,6 @@
 
 const socket = io();
 
-// Placeholder art - replace with <img> tags pointing to static/assets/ later
-const ITEM_EMOJI = {
-    seed: "🌻", cheese: "🧀", carrot: "🥕", golden_seed: "⭐",
-    fork: "🍴", pepper: "🌶️", slipper: "🥿",
-};
-const COLORS = {
-    brown: "#b07a4f", golden: "#e8b64c", white: "#f4efe6",
-    gray: "#9a9a9a", black: "#4a4040", ginger: "#d9783c",
-};
 const ITEM_SIZE = 40;
 const HAMSTER_HEIGHT = 50;
 const FLOOR_Y = 440;
@@ -57,9 +48,21 @@ function drawHamsters(hamsters) {
         }
         el.style.left = (h.x - h.width / 2) + "px";
         el.style.width = h.width + "px";
+
+        // Grow a little taller as they get chubbier, keeping their feet on the floor
+        const height = 50 + (h.width - 60) * 0.3;
+        el.style.height = height + "px";
+        el.style.top = (FLOOR_Y + 25 - height) + "px";
+
+        // Pick the right picture, e.g. /static/assets/cat/cat_gray_catch.png
+        const src = "/static/assets/" + h.animal + "/" + h.animal + "_" + h.color + "_" + h.pose + ".png";
+        const img = el.querySelector(".hamster-sprite");
+        if (img.getAttribute("src") !== src) {
+            img.setAttribute("src", src);   // only change it when the pose actually changes
+        }
+
         if (!el.parentNode) world.appendChild(el);   // add after positioning, so it doesn't slide in
         const away = h.connected === false;
-        el.querySelector(".hamster-face").textContent = away ? "💤" : (h.fainted ? "😵" : "🐹");
         el.classList.toggle("fainted", h.fainted);
         el.classList.toggle("away", away);
     });
@@ -69,17 +72,15 @@ function drawHamsters(hamsters) {
 function makeHamster(h) {
     const el = document.createElement("div");
     el.className = "hamster" + (h.id === MY_USER_ID ? " me" : "");
-    el.style.top = (FLOOR_Y - HAMSTER_HEIGHT / 2) + "px";
-    el.style.height = HAMSTER_HEIGHT + "px";
-    el.style.background = COLORS[h.color] || COLORS.brown;
 
-    const face = document.createElement("span");
-    face.className = "hamster-face";
+
+    const img = document.createElement("img");
+    img.className = "hamster-sprite";
     const name = document.createElement("span");
     name.className = "hamster-name";
     name.textContent = h.username;   // textContent = safe from XSS
 
-    el.appendChild(face);
+    el.appendChild(img);
     el.appendChild(name);
     return el;
 }
@@ -100,10 +101,23 @@ function drawItems(items) {
     removeMissing(itemEls, seen);
 }
 
+// Server item types (game/rooms.py) don't match the filenames in static/assets/items/.
+const ITEM_FILES = {
+    seed: "sunflower_seed",
+    golden_seed: "golden_sunflower_seed",
+    pepper: "chili_pepper",
+    cheese: "cheese",
+    carrot: "carrot",
+    fork: "fork",
+    slipper: "slipper",
+};
+
 function makeItem(item) {
     const el = document.createElement("div");
     el.className = "item";
-    el.textContent = ITEM_EMOJI[item.type] || "❓";
+    const img = document.createElement("img");
+    img.src = "/static/assets/items/" + ITEM_FILES[item.type] + ".png";
+    el.appendChild(img);
     return el;
 }
 

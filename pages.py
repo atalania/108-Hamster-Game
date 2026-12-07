@@ -6,7 +6,7 @@ from flask import Blueprint, render_template, request, jsonify
 from flask_login import login_required, current_user
 
 from extensions import db
-from models import User, Match, MatchPlayer, HAMSTER_COLORS
+from models import User, Match, MatchPlayer, ANIMALS, HAMSTER_COLORS
 
 pages_bp = Blueprint("pages", __name__)
 
@@ -19,7 +19,7 @@ def index():
 @pages_bp.route("/lobby")
 @login_required
 def lobby():
-    return render_template("lobby.html")
+    return render_template("lobby.html", animals=ANIMALS, colors=HAMSTER_COLORS)
 
 
 @pages_bp.route("/profile")
