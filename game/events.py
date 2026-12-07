@@ -9,7 +9,7 @@
 #   emit("room_update", data, to=code)
 
 import time
-from flask import current_app
+from flask import current_app, request
 from flask_login import current_user
 from flask_socketio import emit, join_room as sio_join_room, leave_room as sio_leave_room
 
@@ -28,27 +28,32 @@ def on_connect():
 
 @socketio.on("disconnect")
 def on_disconnect(reason=None):
+    if not current_user.is_authenticated:
+        return
     with rooms_lock:
         code = user_rooms.get(current_user.id)
         room = rooms.get(code)
         if room is None:
             return
         if room.status == "lobby":
-            # Left the lobby page (closed the tab, refreshed, etc.)
+            # Left the lobby page (closed the tab, refreshed, etc.).
+            # A newer tab for the same user may already have replaced this socket.
+            hamster = room.players.get(current_user.id)
+            if hamster and hamster.socket_id and hamster.socket_id != request.sid:
+                return
             _remove_from_room(room, current_user.id)
         else:
             # Going from the lobby page to the game page also disconnects for a
-            # moment, so during a match we just mark them as away.
-            hamster = room.players.get(current_user.id)
-            if hamster:
-                hamster.connected = False
-                hamster.moving_left = hamster.moving_right = False
+            # moment. Mark them away; the game loop removes them if they
+            # don't reconnect before DISCONNECT_GRACE_SECONDS.
+            room.mark_disconnected(current_user.id, time.time(), request.sid)
 
 
 def _remove_from_room(room, user_id):
     room.remove_player(user_id)
     user_rooms.pop(user_id, None)
-    if not room.players:
+    # Bots don't keep a lobby open after the last human leaves.
+    if room.human_count() == 0:
         rooms.pop(room.code, None)
     else:
         emit("room_update", room.lobby_dict(), to=room.code)
@@ -70,6 +75,7 @@ def on_create_room(data=None):
         code = make_room_code()
         room = Room(code, current_user.id)
         room.add_player(current_user)
+        room.players[current_user.id].socket_id = request.sid
         rooms[code] = room
         user_rooms[current_user.id] = code
         sio_join_room(code)
@@ -85,6 +91,7 @@ def on_join_room(data):
             emit("lobby_error", {"message": "There's no room with that code."})
             return
         if current_user.id in room.players:
+            room.players[current_user.id].socket_id = request.sid
             sio_join_room(code)
             emit("room_update", room.lobby_dict())
             return
@@ -96,6 +103,7 @@ def on_join_room(data):
             return
         _leave_current_room()
         room.add_player(current_user)
+        room.players[current_user.id].socket_id = request.sid
         user_rooms[current_user.id] = code
         sio_join_room(code)
         emit("room_update", room.lobby_dict(), to=code)
@@ -114,19 +122,29 @@ def on_update_settings(data):
         room = rooms.get(user_rooms.get(current_user.id))
         if room is None or room.host_id != current_user.id or room.status != "lobby":
             return
-        try:
-            rounds = int(data.get("rounds", room.settings["rounds"]))
-            max_players = int(data.get("max_players", room.settings["max_players"]))
-        except (TypeError, ValueError):
-            emit("lobby_error", {"message": "Those settings don't look right."})
+        message = room.apply_settings(data)
+        if message:
+            emit("lobby_error", {"message": message})
             return
-        if not 1 <= rounds <= 5 or not 2 <= max_players <= 4:
-            emit("lobby_error", {"message": "Rounds must be 1-5 and players 2-4."})
+        emit("room_update", room.lobby_dict(), to=room.code)
+
+
+@socketio.on("select_character")
+def on_select_character(data):
+    data = data or {}
+    with rooms_lock:
+        room = rooms.get(user_rooms.get(current_user.id))
+        if room is None or room.status != "lobby":
             return
-        if max_players < len(room.players):
-            emit("lobby_error", {"message": "There are already more players than that!"})
+        message = room.set_character(
+            current_user.id,
+            data.get("animal"),
+            data.get("color"),
+            bool(data.get("confirm")),
+        )
+        if message:
+            emit("lobby_error", {"message": message})
             return
-        room.settings = {"rounds": rounds, "max_players": max_players}
         emit("room_update", room.lobby_dict(), to=room.code)
 
 
@@ -135,6 +153,9 @@ def on_start_game(data=None):
     with rooms_lock:
         room = rooms.get(user_rooms.get(current_user.id))
         if room is None or room.host_id != current_user.id or room.status != "lobby":
+            return
+        if not room.all_confirmed():
+            emit("lobby_error", {"message": "Everyone needs to confirm an animal and a color first."})
             return
         # (Starting alone is allowed - it works as solo practice mode.)
         room.start_match(time.time())
@@ -154,9 +175,24 @@ def on_join_game(data):
         if room is None or current_user.id not in room.players:
             emit("game_error", {"message": "That game doesn't exist or you're not in it."})
             return
-        room.players[current_user.id].connected = True
+        room.mark_connected(current_user.id, request.sid)
+        user_rooms[current_user.id] = code
         sio_join_room(code)
         emit("game_joined", {"you": current_user.id})
+
+
+@socketio.on("ability")
+def on_ability(data=None):
+    # The browser only says "I pressed the ability button". The server decides
+    # whether it actually fires (cooldown, faint, not playing, and so on).
+    with rooms_lock:
+        room = rooms.get(user_rooms.get(current_user.id))
+        if room is None:
+            return
+        hamster = room.players.get(current_user.id)
+        if hamster is None or not hamster.connected or hamster.is_bot:
+            return
+        room.request_ability(current_user.id)
 
 
 @socketio.on("input")
@@ -168,7 +204,7 @@ def on_input(data):
         if room is None:
             return
         hamster = room.players.get(current_user.id)
-        if hamster:
+        if hamster and hamster.connected:
             hamster.moving_left = bool(data.get("left"))
             hamster.moving_right = bool(data.get("right"))
 
@@ -189,6 +225,7 @@ def game_loop(app, code):
                 return
             event = room.update(now, dt)
             state = room.state_dict(now)
+            departed = list(room.departed)
             if event == "game_over":
                 standings = room.standings()
                 result = room.match_result()
@@ -197,11 +234,18 @@ def game_loop(app, code):
                 for user_id in room.players:
                     if user_rooms.get(user_id) == code:
                         user_rooms.pop(user_id, None)
+            elif event == "abandoned":
+                # Every human left (bots don't keep the match going). Nothing to save.
+                rooms.pop(code, None)
 
         socketio.emit("state", state, to=code)
+        if departed:
+            socketio.emit("player_left", {"usernames": departed}, to=code)
 
         if event == "round_over":
             socketio.emit("round_over", {"standings": room.standings()}, to=code)
+        elif event == "abandoned":
+            return
         elif event == "game_over":
             socketio.emit("game_over", {"standings": standings}, to=code)
             # Save to the database (Teammate B's function).

@@ -3,10 +3,10 @@
 
 {% block content %}
 <section class="card hero">
-    <div class="hero-emoji">👴🍽️<br>🐹🐹🐹</div>
-    <h1>Hamster Snack Attack</h1>
-    <p>Grandpa is sneaking scraps off the kitchen table. Catch the most snacks,
-       dodge the forks, and become the chubbiest hamster in the house!</p>
+    <div class="hero-emoji">👴🍽️<br>🐹🐱🐶</div>
+    <h1>Chow Down Showdown</h1>
+    <p>Grandpa is sneaking scraps off the kitchen table. Hamsters, cats, and dogs
+       race to catch the most snacks and dodge the forks.</p>
 
     {% if current_user.is_authenticated %}
         <a class="button" href="{{ url_for('pages.lobby') }}">Play now</a>
@@ -19,10 +19,13 @@
 <section class="card">
     <h2>How to play</h2>
     <ul>
-        <li>Move left and right with the arrow keys (or A and D).</li>
+        <li>Move left and right with the arrow keys (or A and D). Press Space or Shift to use your ability.</li>
         <li>Catch food for points: 🌻 1 point, 🧀 🥕 3 points, ⭐ 10 points.</li>
         <li>Dodge the bad stuff: 🍴 🌶️ 🥿 cost you a heart.</li>
         <li>Every snack makes you chubbier: bigger mouth, but slower feet!</li>
+        <li>🐹 Hamster's Cheek Pouch stores up to 3 snacks for a few seconds, then banks them with a bonus point each.</li>
+        <li>🐱 Cat's Pounce dashes toward food with a wider mouth, but you can't move for a moment after you land.</li>
+        <li>🐶 Dog's Bark slows nearby animals and tugs falling snacks closer.</li>
         <li>Each round lasts 30 seconds. Most points after all rounds wins.</li>
     </ul>
 </section>

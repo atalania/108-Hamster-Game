@@ -9,8 +9,17 @@
 .hud {
     display: flex;
     justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
     font-size: 1.2em;
     font-weight: bold;
+}
+
+.leave-notice {
+    margin: 0;
+    font-weight: bold;
+    color: #8a5a3a;
 }
 
 /* #game-frame fills the page width; #world is always 800x500 inside it and
@@ -30,61 +39,86 @@
     width: 800px;
     height: 500px;
     transform-origin: top left;
-    background: linear-gradient(#fbe9cf 0%, #fbe9cf 80%, #d9b48a 80%);  /* wall + floor */
+    background: url("/static/assets/kitchen-layers/cozy-kitchen-smooth.png") 0 0 / 100% 100%;
     overflow: hidden;
 }
 
-.table-edge {
-    position: absolute;
-    top: 0;
-    left: 0;
-    right: 0;
-    height: 46px;
-    background: #a0653a;
-    border-bottom: 8px solid #7a4b2a;
+.hud-right {
+    display: flex;
+    align-items: center;
+    gap: 10px;
 }
 
-.grandpa {
-    position: absolute;
-    right: 30px;
-    top: 0;
-    font-size: 40px;
+/* Ability name + cooldown, sitting next to the hearts */
+.ability-hud {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.85em;
 }
 
-.floor {
-    position: absolute;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    height: 20%;
+.ability-hud[hidden] {
+    display: none;
+}
+
+.ability-meter {
+    width: 54px;
+    height: 8px;
+    border-radius: 999px;
+    background: #e9d8c0;
+    overflow: hidden;
+}
+
+#ability-meter-fill {
+    display: block;
+    height: 100%;
+    width: 0;
+    background: #7fd1ae;
+}
+
+.ability-status {
+    min-width: 2.6em;
+    font-variant-numeric: tabular-nums;
+    color: #8c7563;
+}
+
+.ability-status.ready {
+    color: #2e8b57;
+}
+
+.sound-btn {
+    border: none;
+    background: #e9d8c0;
+    border-radius: 999px;
+    padding: 4px 10px;
+    font-size: 18px;
+    cursor: pointer;
 }
 
 /* ----- Hamsters ----- */
 .hamster {
     position: absolute;
-    border-radius: 40px 40px 18px 18px;
-    border: 3px solid rgba(0, 0, 0, 0.15);
     display: flex;
     align-items: center;
     justify-content: center;
-    transition: left 0.05s linear, width 0.15s ease-out;  /* smooths out the 20 updates/sec */
+    transition: left 0.05s linear, width 0.15s ease-out, height 0.15s ease-out, top 0.15s ease-out;
+    z-index: 5;
 }
 
-.hamster.me {
-    border-color: #f29f4b;
-}
 
 .hamster.fainted {
     opacity: 0.5;
 }
 
-.hamster-face {
-    font-size: 28px;
+.hamster.away {
+    opacity: 0.4;
+    filter: grayscale(0.85);
 }
+
 
 .hamster-name {
     position: absolute;
-    top: 52px;
+    bottom: -20px;
     font-size: 13px;
     font-weight: bold;
     white-space: nowrap;
@@ -101,6 +135,7 @@
     line-height: 40px;
     text-align: center;
     transition: transform 0.05s linear;
+    z-index: 4;
 }
 
 /* ----- Countdown / results overlay ----- */
@@ -144,6 +179,10 @@
     font-weight: bold;
 }
 
+.scoreboard .away {
+    opacity: 0.55;
+}
+
 .touch-controls {
     display: flex;
     gap: 12px;
@@ -159,9 +198,328 @@
     touch-action: none;
 }
 
+.hamster-sprite,
+.item img {
+    width: 100%;
+    height: 100%;
+}
+
+.hamster-sprite {
+    transition: transform 0.12s ease-out;
+}
+
+/* Mark your own animal with a little arrow above its head */
+.hamster.me::before {
+    content: "▼";
+    position: absolute;
+    top: -22px;
+    color: #f29f4b;
+    font-size: 16px;
+}
+
 /* Hide the touch buttons on computers with a mouse */
 @media (hover: hover) and (pointer: fine) {
     .touch-controls {
         display: none;
     }
+}
+
+
+/* ----- Grandpa (behind the table) ----- */
+.grandpa {
+    position: absolute;
+    top: 6px;            /* fully raised: fingertips just over the table edge */
+    width: 116px;
+    height: 116px;
+    display: none;
+    z-index: 2;
+    transition: left 0.05s linear;
+    transform-origin: 50% 90%;
+}
+
+.grandpa.visible {
+    display: block;
+    animation: grandpa-rise 0.35s ease-out, grandpa-wobble 0.6s ease-in-out 0.35s infinite;
+}
+
+.grandpa.visible.leaving {
+    animation: grandpa-sink 0.3s ease-in forwards;
+}
+
+@keyframes grandpa-rise {
+    from { transform: translateY(94px); }   /* 94 = hidden behind the table */
+    to   { transform: translateY(0); }
+}
+
+@keyframes grandpa-sink {
+    from { transform: translateY(0); }
+    to   { transform: translateY(94px); }
+}
+
+@keyframes grandpa-wobble {
+    0%, 100% { transform: rotate(-3deg); }
+    50%      { transform: rotate(3deg); }
+}
+
+/* The table + everything below it, drawn OVER grandpa so he hides behind it.
+   Starting it 6px below the table edge lets his fingers show on the ledge. */
+.foreground {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    z-index: 3;
+    pointer-events: none;
+    clip-path: inset(106px 0 0 0);
+}
+
+/* ----- Fried chicken sparkle + speed boost glow ----- */
+.item.chicken img {
+    animation: sparkle 0.4s ease-in-out infinite alternate;
+}
+
+@keyframes sparkle {
+    from { filter: drop-shadow(0 0 4px #ffd34d) brightness(1); }
+    to   { filter: drop-shadow(0 0 12px #fff3a0) brightness(1.25); }
+}
+
+.hamster.boosted .hamster-sprite {
+    filter: drop-shadow(0 0 8px #ffd34d) drop-shadow(0 0 3px #fff3a0);
+}
+
+/* Cheek pouch is open: a little puff, plus a badge for how many snacks are stored */
+.hamster.pouch-open .hamster-sprite {
+    transform: scale(1.08, 1.16);
+    transform-origin: 50% 75%;
+}
+
+.pouch-badge {
+    position: absolute;
+    top: -16px;
+    right: -4px;
+    min-width: 16px;
+    padding: 0 4px;
+    border-radius: 999px;
+    background: #ffd34d;
+    color: #7a4b2a;
+    font-size: 12px;
+    font-weight: bold;
+    text-align: center;
+    z-index: 2;
+}
+
+.pouch-badge[hidden] {
+    display: none;
+}
+
+/* Bark slows you down. The outline stays visible even with the chicken glow. */
+.hamster.slowed {
+    outline: 2px dashed #7fb3ff;
+    outline-offset: 2px;
+}
+
+/* Cat pounce: a short ghost of the sprite left behind */
+.dash-trail {
+    position: absolute;
+    opacity: 0.45;
+    pointer-events: none;
+    z-index: 4;
+    animation: trail-fade 0.25s linear forwards;
+}
+
+@keyframes trail-fade {
+    to { opacity: 0; transform: scale(0.92); }
+}
+
+/* Dog bark: a ring that grows out to the server's radius */
+.bark-ring {
+    position: absolute;
+    border: 4px solid rgba(255, 211, 77, 0.95);
+    border-radius: 50%;
+    pointer-events: none;
+    z-index: 6;
+    animation: bark-ring 0.55s ease-out forwards;
+}
+
+@keyframes bark-ring {
+    from { transform: scale(0.15); opacity: 0.95; }
+    to { transform: scale(1); opacity: 0; }
+}
+
+/* ----- Banners ("Grandpa's sneaking snacks!") ----- */
+.banner {
+    position: absolute;
+    top: 150px;
+    left: 50%;
+    transform: translateX(-50%);
+    padding: 10px 22px;
+    border-radius: 999px;
+    background: #fff8ec;
+    border: 3px solid #7a4b2a;
+    color: #7a4b2a;
+    font-size: 22px;
+    font-weight: bold;
+    white-space: nowrap;
+    box-shadow: 0 4px 0 rgba(122, 75, 42, 0.35);
+    z-index: 8;
+    display: none;
+}
+
+.banner.show {
+    display: block;
+    animation: banner-pop 0.35s ease-out;
+}
+
+.banner.gold {
+    background: #ffe9a8;
+    border-color: #d9822f;
+    color: #a3511b;
+}
+
+@keyframes banner-pop {
+    0%   { transform: translateX(-50%) scale(0.4); opacity: 0; }
+    70%  { transform: translateX(-50%) scale(1.12); opacity: 1; }
+    100% { transform: translateX(-50%) scale(1); }
+}
+
+/* ----- Floating score popups (+3, +10, -❤️) ----- */
+.popup {
+    position: absolute;
+    transform: translateX(-50%);
+    font-size: 22px;
+    font-weight: bold;
+    white-space: nowrap;
+    pointer-events: none;
+    z-index: 6;
+    color: #fff;
+    text-shadow: 0 2px 0 #7a4b2a, 0 0 4px #7a4b2a;
+    animation: float-up 0.9s ease-out forwards;
+}
+
+.popup.big {
+    font-size: 32px;
+    color: #ffd34d;
+}
+
+.popup.bad {
+    color: #ff6b6b;
+}
+
+@keyframes float-up {
+    0%   { transform: translate(-50%, 0) scale(0.6); opacity: 0; }
+    20%  { transform: translate(-50%, -12px) scale(1.15); opacity: 1; }
+    100% { transform: translate(-50%, -60px) scale(1); opacity: 0; }
+}
+
+/* ----- Screen shake (grandpa arriving, fainting) ----- */
+#game-frame.shake {
+    animation: shake 0.4s ease-in-out;
+}
+
+@keyframes shake {
+    0%, 100% { transform: translate(0, 0); }
+    20%      { transform: translate(-6px, 2px); }
+    40%      { transform: translate(5px, -2px); }
+    60%      { transform: translate(-4px, 1px); }
+    80%      { transform: translate(3px, -1px); }
+}
+
+/* ----- Podium ending ----- */
+.podium-title {
+    font-size: 30px;
+    margin-bottom: 8px;
+}
+
+.podium {
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+    gap: 14px;
+}
+
+.podium-spot {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    width: 150px;
+    animation: podium-rise 0.6s ease-out backwards;
+}
+
+.podium-spot.place-1 { animation-delay: 0.6s; }
+.podium-spot.place-2 { animation-delay: 0.3s; }
+.podium-spot.place-3 { animation-delay: 0s; }
+
+@keyframes podium-rise {
+    from { transform: translateY(60px); opacity: 0; }
+    to   { transform: translateY(0); opacity: 1; }
+}
+
+.podium-sprite {
+    width: 80px;
+    height: 80px;
+}
+
+.place-1 .podium-sprite {
+    width: 100px;
+    height: 100px;
+    animation: winner-bounce 0.7s ease-in-out 1.2s infinite;
+}
+
+@keyframes winner-bounce {
+    0%, 100% { transform: translateY(0); }
+    50%      { transform: translateY(-10px); }
+}
+
+.podium-name {
+    font-size: 17px;
+    max-width: 150px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.podium-score {
+    font-size: 15px;
+    opacity: 0.9;
+}
+
+.podium-block {
+    width: 100%;
+    margin-top: 4px;
+    border-radius: 10px 10px 0 0;
+    font-size: 34px;
+    padding-top: 6px;
+    color: #7a4b2a;
+}
+
+.place-1 .podium-block { height: 100px; background: #ffd34d; }
+.place-2 .podium-block { height: 72px;  background: #e3e3e3; }
+.place-3 .podium-block { height: 50px;  background: #e8a26b; }
+
+.podium-rest {
+    margin: 8px 0 0;
+    padding: 0;
+    list-style: none;
+    font-size: 16px;
+}
+
+.overlay .button {
+    font-size: 18px;
+    margin-top: 10px;
+}
+
+/* ----- Confetti ----- */
+.confetti {
+    position: absolute;
+    top: -20px;
+    width: 10px;
+    height: 14px;
+    z-index: 11;
+    pointer-events: none;
+    animation: confetti-fall linear forwards;
+}
+
+@keyframes confetti-fall {
+    to { transform: translate(var(--drift), 540px) rotate(var(--spin)); }
 }

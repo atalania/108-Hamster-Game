@@ -22,6 +22,7 @@ HAMSTER_COLORS = {
     "ginger": "#d9783c",
 }
 
+ANIMALS = ["hamster", "cat", "dog"]
 
 class User(UserMixin, db.Model):
     # UserMixin gives Flask-Login what it needs (is_authenticated, get_id, ...)
@@ -29,8 +30,18 @@ class User(UserMixin, db.Model):
     username = db.Column(db.String(20), unique=True, nullable=False)
     password_hash = db.Column(db.String(128), nullable=False)   # NEVER the real password
     hamster_color = db.Column(db.String(20), nullable=False, default="brown")
+    # TODO (Teammate A): add a user.animal column (String, default "hamster"),
+    # then uncomment the line below and delete the animal property.
+    # The property is only here so the game runs before that column exists.
+    # animal = db.Column(db.String(10), nullable=False, default="hamster")
     is_admin = db.Column(db.Boolean, nullable=False, default=False)
     created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+
+    @property
+    def animal(self):
+        # Stand-in until the column exists. Not saved. Change the return
+        # value to "cat" or "dog" to test those sprites.
+        return "hamster"
 
     def __repr__(self):
         return "<User %r>" % self.username

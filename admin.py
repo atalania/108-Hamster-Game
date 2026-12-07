@@ -21,7 +21,7 @@ def setup_admin(app):
     # 3. Make a UserView (based on AdminOnlyView) with
     #    column_exclude_list = ["password_hash"]   <- hide the hashes!
     #
-    # 4. admin = Admin(app, name="Hamster Admin", template_mode="bootstrap3")
+    # 4. admin = Admin(app, name="Chow Down Showdown", template_mode="bootstrap3")
     #    admin.add_view(UserView(User, db.session))
     #    admin.add_view(AdminOnlyView(Match, db.session))
     #    admin.add_view(AdminOnlyView(MatchPlayer, db.session))

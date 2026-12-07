@@ -1,16 +1,22 @@
-# 🐹 Food Catching Game (title TBD, details not final)
+# 🐹🐱🐶 Chow Down Showdown
 
 ## 1. What's the game?
 
-Grandpa is sitting at the kitchen table, sneaking food scraps off the edge for the family hamsters. Every player is a pet on the kitchen floor, and everyone tries to catch the falling food.
+Grandpa is sitting at the kitchen table, sneaking food scraps off the edge for the pets on the kitchen floor. Everyone tries to catch the falling food.
 
-- You can only move **left and right**.
-- Each **round lasts 30 seconds**. A match is 3 rounds by default, and the host can change that.
+- You can only move **left and right** (arrow keys or A and D). **Space** or **Shift** uses your ability. Phones get on-screen left, ability, and right buttons.
+- Each **round lasts 30 seconds**. A match is 3 rounds by default. The host can change rounds (1–5), max players (2–4), round length, countdown, the break between rounds, and how long a faint lasts.
 - **Good food** gives points: a seed is 1, cheese or a carrot is 3, and the rare golden seed is 10.
-- **Bad stuff** (a fork, a hot pepper, a slipper) costs you one of your 3 hearts. Lose all 3 and your hamster faints for a few seconds and drops some points.
-- Every catch makes your hamster **chubbier**. A chubbier hamster catches more but moves slower. Everyone goes back to normal size each round.
-- The highest total score at the end wins. Your best single-round score is saved as your **personal record**.
-- **Pick your animal (planned, if there's time):** Players can choose to play as a **hamster, cat, or dog**, and pick a skin for it. All animals play the same way, only the look changes.
+- **Bad stuff** (a fork, a hot pepper, a slipper) costs you one of your 3 hearts. Lose all 3 and you faint for a few seconds and drop some points.
+- Every catch makes you **chubbier**. A chubbier pet catches more but moves slower. Everyone goes back to normal size each round.
+- **Pick an animal before the match starts.** Hamster, cat, or dog, in brown, golden, white, gray, black, or ginger. Confirming locks that animal-and-color pair so nobody else in the room can take the same one. The same color is still open on a different animal. The host can't start until every human has confirmed.
+- Each animal has its own ability, and cooldowns reset every round:
+  - **Hamster — Cheek Pouch:** store up to 3 good catches, then bank them with a bonus point each. You move slower while the pouch is open.
+  - **Cat — Pounce:** a short dash with a wider catch zone. Chubbier cats don't jump as far, and you can't move for a moment after you land.
+  - **Dog — Bark:** slows nearby animals (never a full freeze) and tugs falling snacks closer. The bark is a bit wider when only two animals are in the match.
+- **Once per round, Grandpa zips along the table** and drops a piece of fried chicken. It scores like a golden seed and gives a short speed boost. If nobody catches it, it just hits the floor.
+- The host can add **0–3 bots** (easy, normal, or hard) for practice. A human can take a bot's spot. Starting alone is allowed. If every human leaves, the match ends and nothing is saved.
+- The highest total score at the end wins. A podium, confetti, and the standings show up on the game page. Your best single-round score is saved as your **personal record**. Bots are on the podium, but only humans are written to the database.
 
 ---
 
@@ -38,7 +44,7 @@ Grandpa is sitting at the kitchen table, sneaking food scraps off the edge for t
 
 | Person | Job | Short version |
 |---|---|---|
-| **Arielle Talania** | Primary game mechanics + art | the project skeleton and main game functionalities, connecting everything at the end |
+| **Arielle Talania** | Primary game mechanics + art | the project skeleton, the playable game (rules, art, sound, lobby events), and connecting everyone's parts at the end |
 | **Teammate A** | Accounts, security, hosting | Sign-up, login, logout, the User model, the admin page, getting the site live |
 | **Teammate B** | Pages, lobby, stats | All the regular pages, the lobby, profile, leaderboard, saving match results |
 | **Teammate C** | Extras | TBD since one of the teammates are missing in action, so currently just all around help with whatever needs to be done if everyone else is overloaded |
@@ -86,7 +92,7 @@ Do these steps in order. If any step fails, copy the error message and post it i
 
 ## 5. Folder layout (and who owns what)
 
-I (Arielle) already set up this skeleton: every file exists, the app runs, and you can play a basic match. Look for `TODO` comments in your files. They tell you exactly what to fill in.
+Every file exists and the app runs. The game itself is already playable: movement, food, hearts, chubbiness, animal abilities, Grandpa's chicken, bots, real art, and sound. Look for `TODO` comments in your files. They tell you exactly what to fill in.
 
 ```
 app.py              ← Arielle (starts everything; ask before editing)
@@ -177,7 +183,6 @@ As long as everyone sticks to these names, all our parts will plug together at t
 | `GET /profile` | The logged-in player's profile, with stats filled in by Jinja |
 | `GET /leaderboard` | Leaderboard page |
 | `GET /api/leaderboard` | Leaderboard data as JSON, for refreshing without reloading |
-| `PUT /api/me/color` | Change your hamster color (JSON body: `color`). Returns 200, or 400 for a bad color |
 
 **Sign-up rules:**
 
@@ -199,7 +204,7 @@ Flask-Login is already set up, so **everyone** can use `current_user` to get the
 
 ### 7c. The function Teammate B gives Arielle
 
-**`save_match_result(result)`**, in `pages.py`, saves a finished match. The game calls it once, when a match ends. `result` is a Python dictionary with:
+**`save_match_result(result)`**, in `pages.py`, saves a finished match. The game calls it once, when a match ends. If every human leaves first, the match is dropped and this function is not called. Bots have no `User` row, so they are left out of `players`. Their scores still count toward placement, so a human who finished behind a bot is saved as 2nd (or lower). `result` is a Python dictionary with:
 
 - `room_code`: like `"HAM42"`
 - `rounds` and `max_players`: the settings used
@@ -216,7 +221,7 @@ Flask-Login is already set up, so **everyone** can use `current_user` to get the
 
 ### 7d. Lobby events (Socket.IO): Teammate B's lobby page uses these
 
-The server handles all of these. B only needs to `socket.emit(...)` when buttons are clicked, and use `socket.on(...)` to update the page when messages come back. `static/js/lobby.js` already does most of it.
+The server handles all of these. B only needs to `socket.emit(...)` when buttons are clicked, and use `socket.on(...)` to update the page when messages come back. `static/js/lobby.js` already does most of it, including the animal picker and the host controls for round length, countdown, break, faint time, and bots.
 
 **The lobby page sends:**
 
@@ -225,18 +230,23 @@ The server handles all of these. B only needs to `socket.emit(...)` when buttons
 | `create_room` | "Create Room" clicked | nothing |
 | `join_room` | "Join" clicked | `code` |
 | `leave_room` | "Leave" clicked | nothing |
-| `update_settings` | Host changes a setting | `rounds` (1–5), `max_players` (2–4) |
+| `select_character` | A player picks or locks in an animal | `animal` (`hamster`, `cat`, or `dog`), `color` (`brown`, `golden`, `white`, `gray`, `black`, or `ginger`), `confirm` (`true` locks the pair, `false` is still choosing) |
+| `update_settings` | Host changes a setting | any of: `rounds` (1–5), `max_players` (2–4), `round_seconds` (10–120), `countdown_seconds` (1–20), `break_seconds` (0–30), `faint_seconds` (1–15), `bots` (0–3), `bot_difficulty` (`easy`, `normal`, or `hard`) |
 | `start_game` | Host clicks "Start" | nothing |
 
 **The server sends back:**
 
 | Event | Meaning | Includes |
 |---|---|---|
-| `room_update` | Something in the lobby changed, so redraw the lobby | `code`, `host_id`, `players` (each with `id`, `username`, `hamster_color`), `settings` |
-| `lobby_error` | Something went wrong | `message` (e.g., "Room is full"). Show it on the page |
+| `room_update` | Something in the lobby changed, so redraw the lobby | `code`, `host_id`, `players`, `settings` |
+| `lobby_error` | Something went wrong | `message` (e.g., "Room is full", "That brown cat is already taken", "Everyone needs to confirm an animal and a color first."). Show it on the page |
 | `game_starting` | The host started the game | `code`. Send everyone to `/game/<code>` |
 
-Only the host should see the settings controls and the "Start" button. Compare `current_user.id` with `host_id` to know if you're the host. You can put the user id into the page with Jinja so your JavaScript can read it.
+Each player in `room_update` has `id`, `username`, `animal`, `color`, `hamster_color` (same as `color`), `confirmed`, and `is_bot`. `settings` is the full set from the table above, including `bot_difficulty`. Defaults are 3 rounds, 4 players, 30-second rounds, a 3-second countdown, a 5-second break, a 3-second faint, and 0 bots on normal.
+
+Only the host should see the settings controls and the "Start" button. Compare `current_user.id` with `host_id` to know if you're the host. You can put the user id into the page with Jinja so your JavaScript can read it. The Start button stays disabled until every human has confirmed. Bots are always confirmed, and a bot never becomes the host. The first countdown of a match stays at least 5 seconds so the game page has time to load, even if the host picked a shorter countdown. Humans plus bots can't be more than `max_players`. A joining human can take a bot's spot.
+
+**Still for Teammate B:** the lobby page does not yet have host controls for `rounds` and `max_players`. The server already accepts them on `update_settings`. The comment in `templates/lobby.html` marks where those two inputs go.
 
 ---
 
@@ -316,23 +326,26 @@ Tick things off as you go so we can keep track.
 - [ ] Rough versions of all your pages (they can be ugly for now, it's fine)
 - [ ] Sign-up and login forms with the exact field names from section 7a (`username`, `password`)
 - [ ] Lobby page: create/join buttons, room code input, player list, host settings, start button
-- [ ] The lobby events in `static/js/lobby.js` already work. Read through it (it's short!), then add the **host settings controls** (rounds and max players) that send `update_settings`
+- [ ] The lobby events in `static/js/lobby.js` already work, including the animal picker and the host controls for round length, countdown, break, faint time, and bots. Add the **rounds (1–5) and max players (2–4)** controls. They send `update_settings` (see section 7d). The server already accepts them
 - [ ] `save_match_result` in `pages.py`, tested with fake data
-- [ ] Profile page: games played, wins, total food caught, personal record (highest `best_round_score`), hamster color
-- [ ] Color picker that uses `fetch` to call `PUT /api/me/color` without reloading the page
-- [ ] (Planned) Animal and skin picker on the profile page: hamster, cat, or dog. This needs an `animal` column added to `User` in `models.py`, and Arielle will draw the skins
-- [ ] Leaderboard page plus `GET /api/leaderboard`. Fun titles to include: 🏆 **Top Score** (highest personal record), 🍔 **Chubbiest Hamster** (most food caught in one match), 🛡️ **Iron Stomach** (fewest hits taken, minimum 5 games played)
+- [ ] Profile page: games played, wins, total food caught, personal record (highest `best_round_score`). Animal and color are picked in the lobby, not here
+- [ ] Leaderboard page plus `GET /api/leaderboard`. Fun titles to include: 🏆 **Top Score** (highest personal record), 🍔 **Biggest Appetite** (most food caught in one match), 🛡️ **Iron Stomach** (fewest hits taken, minimum 5 games played)
 - [ ] Make the pages look nice and match the game's style 
 
 ### 🎮 Arielle Talania: game + art
 
 - [x] Project skeleton and `requirements.txt`
-- [x] Lobby events, rooms, and the game loop with Flask-SocketIO
-- [x] Basic game with placeholders: movement, falling items, catching, hearts, fainting, chubbiness, rounds, countdown, results
-- [ ] Playtest and tune the numbers at the top of `game/rooms.py`
-- [ ] Swap in the real art around Dec 11 (`makeHamster()` and `makeItem()` in `static/js/game.js`)
-- [ ] Sounds, animations, and polish
-- [ ] Handle players who leave mid-game (right now their hamster just stands still)
+- [x] Lobby events, rooms, and the game loop with Flask-SocketIO (`game/events.py`, `game/rooms.py`)
+- [x] Match flow: countdown, 30-second rounds, score break between rounds, podium at the end, and `save_match_result` for humans only
+- [x] Movement, falling food, catching, hearts, fainting, and chubbiness. Food slides off the table edge in the kitchen art
+- [x] Animal select in the lobby: hamster, cat, or dog, six colors, confirm to lock a unique animal-and-color pair. Start is blocked until every human confirms. Solo practice is allowed
+- [x] Abilities: Cheek Pouch, Pounce, and Bark, with cooldowns, HUD, and the on-screen ability button
+- [x] Grandpa's visit once per round, plus the fried-chicken speed boost
+- [x] Bots (0–3, easy / normal / hard). They fill empty slots, give the combo up if a human takes it, and don't keep a match going after the last human leaves
+- [x] Real art in `static/assets/`: kitchen layers, item sprites, idle / catch / flinch / faint poses for every animal and color, and Grandpa's blink frames
+- [x] Sound and polish: synthesized sound effects, `kitchen_theme.mp3` with a mute button, popups, banners, screen shake, dash trail, bark ring, confetti, and the podium
+- [x] Players who leave mid-game: an 8-second grace period (so the hop from lobby to the game page doesn't kick anyone), then they're removed, the room gets a "left the game" notice, and the match is abandoned with nothing saved if no humans are left
+- [ ] Keep playtesting and tweak the numbers at the top of `game/rooms.py` if a match feels off
 
 ### 🧩 Teammate C: extras
 
