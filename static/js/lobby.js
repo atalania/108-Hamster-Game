@@ -8,6 +8,12 @@
 
 const socket = io();   // connects to the same server the page came from
 
+// Rematch sends the group back here with ?room=CODE so they land in the same lobby.
+const roomFromUrl = new URLSearchParams(window.location.search).get("room");
+if (roomFromUrl) {
+    socket.emit("join_room", { code: roomFromUrl });
+}
+
 const noRoomSection = document.getElementById("no-room");
 const inRoomSection = document.getElementById("in-room");
 const codeInput = document.getElementById("code-input");
@@ -28,6 +34,7 @@ document.getElementById("start-btn").addEventListener("click", () => {
 
 document.getElementById("leave-btn").addEventListener("click", () => {
     socket.emit("leave_room");
+    history.replaceState(null, "", window.location.pathname);
     showNoRoom();
 });
 
@@ -70,6 +77,9 @@ socket.on("room_update", (room) => {
     inRoomSection.classList.remove("hidden");
 
     document.getElementById("room-code").textContent = room.code;
+    if (new URLSearchParams(window.location.search).get("room")) {
+        history.replaceState(null, "", window.location.pathname);
+    }
     renderPlayers(room);
     renderCharacterPicker(room);
 

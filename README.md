@@ -4,7 +4,8 @@
 
 Grandpa is sitting at the kitchen table, sneaking food scraps off the edge for the pets on the kitchen floor. Everyone tries to catch the falling food.
 
-- You can only move **left and right** (arrow keys or A and D). **Space** or **Shift** uses your ability. Phones get on-screen left, ability, and right buttons.
+- Move **left and right** with the arrow keys or A and D. **Space** jumps. **X** uses your ability. Phones get on-screen left, jump, ability, and right buttons.
+- **Jump** to hop over the other animals or snatch food out of the air. You can only jump from the floor, and not while fainted, pouncing, or locked after an ability. Landing on someone bounces you back up and slides you off their back. After 3 bounces in a row you just land. Animals that are jumping or pouncing pass through everyone else. Bots jump too when someone is in the way: easy ones often miss the chance, normal ones usually take it, and hard ones always do.
 - Each **round lasts 30 seconds**. A match is 3 rounds by default. The host can change rounds (1–5), max players (2–4), round length, countdown, the break between rounds, and how long a faint lasts.
 - **Good food** gives points: a seed is 1, cheese or a carrot is 3, and the rare golden seed is 10.
 - **Bad stuff** (a fork, a hot pepper, a slipper) costs you one of your 3 hearts. Lose all 3 and you faint for a few seconds and drop some points.
@@ -12,7 +13,7 @@ Grandpa is sitting at the kitchen table, sneaking food scraps off the edge for t
 - **Pick an animal before the match starts.** Hamster, cat, or dog, in brown, golden, white, gray, black, or ginger. Confirming locks that animal-and-color pair so nobody else in the room can take the same one. The same color is still open on a different animal. The host can't start until every human has confirmed.
 - Each animal has its own ability, and cooldowns reset every round:
   - **Hamster — Cheek Pouch:** store up to 3 good catches, then bank them with a bonus point each. You move slower while the pouch is open.
-  - **Cat — Pounce:** a short dash with a wider catch zone. Chubbier cats don't jump as far, and you can't move for a moment after you land.
+  - **Cat — Pounce:** a short dash with a wider catch zone. Chubbier cats don't dash as far, and you can't move for a moment after you land.
   - **Dog — Bark:** slows nearby animals (never a full freeze) and tugs falling snacks closer. The bark is a bit wider when only two animals are in the match.
 - **Once per round, Grandpa zips along the table** and drops a piece of fried chicken. It scores like a golden seed and gives a short speed boost. If nobody catches it, it just hits the floor.
 - The host can add **0–3 bots** (easy, normal, or hard) for practice. A human can take a bot's spot. Starting alone is allowed. If every human leaves, the match ends and nothing is saved.
@@ -92,7 +93,7 @@ Do these steps in order. If any step fails, copy the error message and post it i
 
 ## 5. Folder layout (and who owns what)
 
-Every file exists and the app runs. The game itself is already playable: movement, food, hearts, chubbiness, animal abilities, Grandpa's chicken, bots, real art, and sound. Look for `TODO` comments in your files. They tell you exactly what to fill in.
+Every file exists and the app runs. The game itself is already playable: movement, jumping, food, hearts, chubbiness, animal abilities, Grandpa's chicken, bots, real art, and sound. Look for `TODO` comments in your files. They tell you exactly what to fill in.
 
 ```
 app.py              ← Arielle (starts everything; ask before editing)
@@ -337,13 +338,13 @@ Tick things off as you go so we can keep track.
 - [x] Project skeleton and `requirements.txt`
 - [x] Lobby events, rooms, and the game loop with Flask-SocketIO (`game/events.py`, `game/rooms.py`)
 - [x] Match flow: countdown, 30-second rounds, score break between rounds, podium at the end, and `save_match_result` for humans only
-- [x] Movement, falling food, catching, hearts, fainting, and chubbiness. Food slides off the table edge in the kitchen art
+- [x] Movement, jumping (hop over animals or catch food in the air, bounce off someone's back), falling food, catching, hearts, fainting, and chubbiness. Food slides off the table edge in the kitchen art
 - [x] Animal select in the lobby: hamster, cat, or dog, six colors, confirm to lock a unique animal-and-color pair. Start is blocked until every human confirms. Solo practice is allowed
 - [x] Abilities: Cheek Pouch, Pounce, and Bark, with cooldowns, HUD, and the on-screen ability button
 - [x] Grandpa's visit once per round, plus the fried-chicken speed boost
 - [x] Bots (0–3, easy / normal / hard). They fill empty slots, give the combo up if a human takes it, and don't keep a match going after the last human leaves
 - [x] Real art in `static/assets/`: kitchen layers, item sprites, idle / catch / flinch / faint poses for every animal and color, and Grandpa's blink frames
-- [x] Sound and polish: synthesized sound effects, `kitchen_theme.mp3` with a mute button, popups, banners, screen shake, dash trail, bark ring, confetti, and the podium
+- [x] Sound and polish: Cheek Pouch, Pounce, and Bark play `hamster_pouch.mp3`, `cat_pounce.mp3`, and `dog_bark.mp3` when those files are present (otherwise the synthesized beep). Jump, bounce, catches, and the rest are synthesized. `kitchen_theme.mp3` has a mute button. Also popups, banners, screen shake, dash trail, bark ring, confetti, and the podium
 - [x] Players who leave mid-game: an 8-second grace period (so the hop from lobby to the game page doesn't kick anyone), then they're removed, the room gets a "left the game" notice, and the match is abandoned with nothing saved if no humans are left
 - [ ] Keep playtesting and tweak the numbers at the top of `game/rooms.py` if a match feels off
 

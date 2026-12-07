@@ -14,7 +14,10 @@ from flask_login import current_user
 from flask_socketio import emit, join_room as sio_join_room, leave_room as sio_leave_room
 
 from extensions import socketio
-from game.rooms import Room, rooms, user_rooms, rooms_lock, make_room_code, TICK_RATE
+from game.rooms import (
+    Room, rooms, user_rooms, rooms_lock, make_room_code, TICK_RATE,
+    DISCONNECT_GRACE_SECONDS,
+)
 from pages import save_match_result
 
 
@@ -40,6 +43,11 @@ def on_disconnect(reason=None):
             # A newer tab for the same user may already have replaced this socket.
             hamster = room.players.get(current_user.id)
             if hamster and hamster.socket_id and hamster.socket_id != request.sid:
+                return
+            # Rematch sends everyone back to this same lobby. The game page
+            # disconnects for a moment on the way; keep their seat until they land.
+            if current_user.id in room.holding_seats:
+                room.mark_disconnected(current_user.id, time.time(), request.sid)
                 return
             _remove_from_room(room, current_user.id)
         else:
@@ -92,6 +100,9 @@ def on_join_room(data):
             return
         if current_user.id in room.players:
             room.players[current_user.id].socket_id = request.sid
+            if room.status == "lobby":
+                room.holding_seats.discard(current_user.id)
+                room.mark_connected(current_user.id, request.sid)
             sio_join_room(code)
             emit("room_update", room.lobby_dict())
             return
@@ -165,6 +176,65 @@ def on_start_game(data=None):
     emit("game_starting", {"code": code}, to=code)
 
 
+@socketio.on("rematch")
+def on_rematch(data=None):
+    # The host brings everyone still here back to this same lobby.
+    # Anyone else is asking: the podium shows that, and the host decides.
+    with rooms_lock:
+        code = user_rooms.get(current_user.id)
+        room = rooms.get(code)
+        if room is None or room.status != "over" or current_user.id not in room.players:
+            return
+        if room.host_id != current_user.id:
+            emit("rematch_requested", {"username": current_user.username}, to=room.code)
+            return
+        room.reset_for_next_lobby()
+        room.holding_seats = {
+            user_id for user_id, hamster in room.players.items() if not hamster.is_bot
+        }
+        code = room.code
+    socketio.start_background_task(_release_unclaimed_seats, code)
+    emit("return_to_lobby", {"code": code}, to=code)
+
+
+def _release_unclaimed_seats(code):
+    # Someone closed the results screen instead of following the group back.
+    socketio.sleep(DISCONNECT_GRACE_SECONDS)
+    with rooms_lock:
+        room = rooms.get(code)
+        if room is None:
+            return
+        for user_id in list(room.holding_seats):
+            hamster = room.players.get(user_id)
+            room.holding_seats.discard(user_id)
+            if hamster is None or hamster.connected:
+                continue
+            room.remove_player(user_id)
+            if user_rooms.get(user_id) == code:
+                user_rooms.pop(user_id, None)
+        empty = room.human_count() == 0
+        payload = None if empty else room.lobby_dict()
+        if empty:
+            rooms.pop(code, None)
+    if payload:
+        socketio.emit("room_update", payload, to=code)
+
+
+def _watch_finished_room(code):
+    # The match loop has stopped. Drop humans who leave the results screen
+    # and never rematch, then close the room once nobody is left.
+    while True:
+        socketio.sleep(5)
+        with rooms_lock:
+            room = rooms.get(code)
+            if room is None or room.status != "over":
+                return
+            room._drop_leavers(time.time())
+            if room.human_count() == 0:
+                rooms.pop(code, None)
+                return
+
+
 # ---------- Game events ----------
 @socketio.on("join_game")
 def on_join_game(data):
@@ -179,6 +249,13 @@ def on_join_game(data):
         user_rooms[current_user.id] = code
         sio_join_room(code)
         emit("game_joined", {"you": current_user.id})
+        # A refresh of the results screen should get the podium back.
+        if room.status == "over":
+            emit("game_over", {
+                "standings": room.standings(),
+                "host_id": room.host_id,
+                "code": room.code,
+            })
 
 
 @socketio.on("ability")
@@ -195,9 +272,42 @@ def on_ability(data=None):
         room.request_ability(current_user.id)
 
 
+def _input_seq(data):
+    """The browser numbers each key change and jump so it can tell which ones this state includes."""
+    try:
+        seq = int((data or {}).get("seq") or 0)
+    except (TypeError, ValueError):
+        return 0
+    if seq < 1 or seq > 1_000_000_000:
+        return 0
+    return seq
+
+
+def _remember_seq(hamster, seq):
+    if not seq:
+        return
+    # A big step backward means this is a new page (its counter restarted).
+    if seq > hamster.last_input_seq or hamster.last_input_seq - seq > 500:
+        hamster.last_input_seq = seq
+
+
+@socketio.on("jump")
+def on_jump(data=None):
+    # Same idea as "ability": the browser asks, the server decides if it can jump.
+    with rooms_lock:
+        room = rooms.get(user_rooms.get(current_user.id))
+        if room is None:
+            return
+        hamster = room.players.get(current_user.id)
+        if hamster is None or not hamster.connected or hamster.is_bot:
+            return
+        _remember_seq(hamster, _input_seq(data))
+        room.request_jump(current_user.id)
+
+
 @socketio.on("input")
 def on_input(data):
-    # data looks like {"left": true, "right": false}
+    # data looks like {"left": true, "right": false, "seq": 4}
     data = data or {}
     with rooms_lock:
         room = rooms.get(user_rooms.get(current_user.id))
@@ -207,6 +317,7 @@ def on_input(data):
         if hamster and hamster.connected:
             hamster.moving_left = bool(data.get("left"))
             hamster.moving_right = bool(data.get("right"))
+            _remember_seq(hamster, _input_seq(data))
 
 
 # ---------- The game loop ----------
@@ -229,11 +340,8 @@ def game_loop(app, code):
             if event == "game_over":
                 standings = room.standings()
                 result = room.match_result()
-                # The match is finished - forget the room
-                rooms.pop(code, None)
-                for user_id in room.players:
-                    if user_rooms.get(user_id) == code:
-                        user_rooms.pop(user_id, None)
+                host_id = room.host_id
+                # Keep the room so this group can rematch with the same settings.
             elif event == "abandoned":
                 # Every human left (bots don't keep the match going). Nothing to save.
                 rooms.pop(code, None)
@@ -247,7 +355,12 @@ def game_loop(app, code):
         elif event == "abandoned":
             return
         elif event == "game_over":
-            socketio.emit("game_over", {"standings": standings}, to=code)
+            socketio.emit("game_over", {
+                "standings": standings,
+                "host_id": host_id,
+                "code": code,
+            }, to=code)
+            socketio.start_background_task(_watch_finished_room, code)
             # Save to the database (Teammate B's function).
             # Database code needs the "app context", just like create_db.py.
             with app.app_context():

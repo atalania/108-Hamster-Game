@@ -101,8 +101,14 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    transition: left 0.05s linear, width 0.15s ease-out, height 0.15s ease-out, top 0.15s ease-out;
+    /* Position is set every frame from game.js (prediction / interpolation).
+       A CSS transition here would lag behind that and feel like extra delay. */
     z-index: 5;
+}
+
+/* A jumping animal draws in front of the ones it's hopping over */
+.hamster.airborne {
+    z-index: 6;
 }
 
 
@@ -119,9 +125,24 @@
 .hamster-name {
     position: absolute;
     bottom: -20px;
-    font-size: 13px;
+    font-size: 12px;
     font-weight: bold;
     white-space: nowrap;
+    /* Long names get cut off with "..." so neighbors' names don't run together */
+    max-width: 100%;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    padding: 0 5px;
+    border-radius: 999px;
+    background: rgba(255, 248, 236, 0.85);
+}
+
+/* Your own name stands out, so you can always find yourself */
+.hamster.me .hamster-name {
+    background: #7a4b2a;
+    color: #fff;
+    z-index: 1;
 }
 
 /* ----- Falling items ----- */
@@ -156,6 +177,11 @@
 
 .overlay.visible {
     display: flex;
+    overflow-y: auto;
+}
+
+.overlay.results {
+    background: rgba(61, 43, 31, 0.88);
 }
 
 .overlay big {
@@ -208,13 +234,21 @@
     transition: transform 0.12s ease-out;
 }
 
-/* Mark your own animal with a little arrow above its head */
-.hamster.me::before {
-    content: "▼";
-    position: absolute;
-    top: -22px;
-    color: #f29f4b;
-    font-size: 16px;
+/* Quick squash-and-bounce on whoever caught the food, so it's clear who got it */
+.hamster.chomp .hamster-sprite {
+    animation: chomp 0.3s ease-out;
+}
+
+@keyframes chomp {
+    0%   { transform: scale(1, 1); }
+    30%  { transform: scale(1.25, 0.8); }
+    60%  { transform: scale(0.9, 1.15); }
+    100% { transform: scale(1, 1); }
+}
+
+/* Your own score popups get a gold glow */
+.popup.mine {
+    text-shadow: 0 2px 0 #d9822f, 0 0 6px #ffd34d;
 }
 
 /* Hide the touch buttons on computers with a mouse */
@@ -377,6 +411,19 @@
     color: #a3511b;
 }
 
+.banner.frenzy {
+    background: #ff6b3d;
+    border-color: #9c2b12;
+    color: #fff8ec;
+    font-size: 28px;
+}
+
+#world.frenzy {
+    box-shadow:
+        inset 0 0 0 10px rgba(255, 70, 20, 0.55),
+        inset 0 0 70px rgba(255, 50, 10, 0.35);
+}
+
 @keyframes banner-pop {
     0%   { transform: translateX(-50%) scale(0.4); opacity: 0; }
     70%  { transform: translateX(-50%) scale(1.12); opacity: 1; }
@@ -493,9 +540,9 @@
     color: #7a4b2a;
 }
 
-.place-1 .podium-block { height: 100px; background: #ffd34d; }
-.place-2 .podium-block { height: 72px;  background: #e3e3e3; }
-.place-3 .podium-block { height: 50px;  background: #e8a26b; }
+.place-1 .podium-block { height: 72px; background: #ffd34d; }
+.place-2 .podium-block { height: 52px; background: #e3e3e3; }
+.place-3 .podium-block { height: 36px; background: #e8a26b; }
 
 .podium-rest {
     margin: 8px 0 0;
@@ -504,9 +551,24 @@
     font-size: 16px;
 }
 
+.overlay-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 4px;
+    margin-top: 6px;
+}
+
+.overlay-note {
+    font-size: 15px;
+    font-weight: 600;
+    margin: 6px 20px 0;
+    max-width: 640px;
+}
+
 .overlay .button {
     font-size: 18px;
-    margin-top: 10px;
+    margin-top: 6px;
 }
 
 /* ----- Confetti ----- */

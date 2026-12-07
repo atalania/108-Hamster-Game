@@ -2,13 +2,17 @@
 // Draws the game and sends keyboard input to the server.
 //
 // The SERVER runs the real game (game/rooms.py). 20 times a second it sends a
-// "state" message with where every hamster and item is, and this file just
-// draws it. The browser only sends what keys you're pressing.
+// "state" message with where every hamster and item is. Your own animal doesn't
+// wait for that: it moves the moment you press a key, and a server update only
+// nudges it if the two disagree. Everyone else glides between those updates.
 //
 // Drawing uses plain HTML elements moved with CSS. Swap the
 // emoji/colored boxes for real art by changing makeHamster() and makeItem().
 
-const socket = io();
+const socket = io({
+    reconnectionDelay: 400,
+    reconnectionDelayMax: 2000,
+});
 
 const ITEM_SIZE = 40;
 const HAMSTER_HEIGHT = 50;
@@ -20,41 +24,67 @@ const hamsterEls = {};   // user id -> element
 const itemEls = {};      // item id -> element
 
 // ---------- Connecting ----------
+let reconnecting = false;
+let gameStatus = null;
+
 socket.on("connect", () => {
     socket.emit("join_game", { code: ROOM_CODE });
 });
 
+// The server keeps your hamster for a while after the socket drops (see
+// DISCONNECT_GRACE_SECONDS). Joining again puts you back on that same animal.
+socket.on("disconnect", () => {
+    if (gameStatus === "over") return;
+    reconnecting = true;
+    selfSnap = null;
+    showReconnect(true);
+});
+
+socket.on("game_joined", () => {
+    // New page (or a fresh socket) starts its input numbers over, matching the server.
+    inputSeq = 0;
+    sentInputs = [];
+    selfSnap = null;
+    shownSelf = null;
+    reconnecting = false;
+    showReconnect(false);
+    sendInput();
+});
+
 socket.on("game_error", (data) => {
+    // The podium stays up if the socket blips after the match is already over.
+    if (gameStatus === "over") return;
     alert(data.message);
     window.location.href = LOBBY_URL;
 });
 
 // ---------- Drawing ----------
 socket.on("state", (state) => {
+    gameStatus = state.status;
+    if (reconnecting && socket.connected) reconnecting = false;
     drawHamsters(state.hamsters);
     drawItems(state.items);
     drawGrandpa(state.grandpa);
     drawHud(state);
     drawScoreboard(state.hamsters);
     handleEvents(state.events || [], state.hamsters);
+    setMusicSpeed(Boolean(state.frenzy));
+    world.classList.toggle("frenzy", Boolean(state.frenzy));
 });
 
 function drawHamsters(hamsters) {
     const seen = new Set();
+    const now = performance.now();
     hamsters.forEach((h) => {
         seen.add(h.id);
         let el = hamsterEls[h.id];
         if (!el) {
             el = makeHamster(h);
             hamsterEls[h.id] = el;
+            // Place it before it joins the page, so it doesn't appear at the corner and slide in
+            placeHamster(el, { x: h.x, height: h.height || 0, width: h.width });
         }
-        el.style.left = (h.x - h.width / 2) + "px";
-        el.style.width = h.width + "px";
-
-        // Grow a little taller as they get chubbier, keeping their feet on the floor
-        const height = 50 + (h.width - 60) * 0.3;
-        el.style.height = height + "px";
-        el.style.top = (FLOOR_Y + 25 - height) + "px";
+        rememberMotion(h, now);
 
         // Pick the right picture, e.g. /static/assets/cat/cat_gray_catch.png
         const src = "/static/assets/" + h.animal + "/" + h.animal + "_" + h.color + "_" + h.pose + ".png";
@@ -63,7 +93,7 @@ function drawHamsters(hamsters) {
             img.setAttribute("src", src);   // only change it when the pose actually changes
         }
 
-        if (!el.parentNode) world.appendChild(el);   // add after positioning, so it doesn't slide in
+        if (!el.parentNode) world.appendChild(el);
         const away = h.connected === false;
         el.classList.toggle("fainted", h.fainted);
         el.classList.toggle("away", away);
@@ -95,6 +125,12 @@ function drawHamsters(hamsters) {
         }
     });
     removeMissing(hamsterEls, seen);
+    Object.keys(motion).forEach((id) => {
+        if (!seen.has(Number(id))) {
+            delete motion[id];
+            delete shownOthers[id];
+        }
+    });
 }
 
 function makeHamster(h) {
@@ -106,7 +142,7 @@ function makeHamster(h) {
     img.className = "hamster-sprite";
     const name = document.createElement("span");
     name.className = "hamster-name";
-    name.textContent = displayName(h);   // textContent = safe from XSS
+    name.textContent = floorName(h);   // textContent = safe from XSS
 
     const badge = document.createElement("span");
     badge.className = "pouch-badge";
@@ -120,6 +156,13 @@ function makeHamster(h) {
 
 function displayName(player) {
     return (player.is_bot ? "🤖 " : "") + player.username;
+}
+
+// The short label under each animal: the 🤖 already says it's a bot,
+// so "Bot Mochi" becomes "🤖 Mochi" (long names still get cut off by CSS)
+function floorName(player) {
+    if (player.is_bot) return "🤖 " + player.username.replace(/^Bot /, "");
+    return player.username;
 }
 
 function drawItems(items) {
@@ -170,7 +213,8 @@ function removeMissing(elements, seenIds) {
 
 function drawHud(state) {
     document.getElementById("round-text").textContent =
-        "Round " + state.round + " / " + state.total_rounds;
+        "Round " + state.round + " / " + state.total_rounds +
+        (state.frenzy ? "  ·  2×" : "");
     document.getElementById("timer-text").textContent =
         state.status === "playing" ? "⏱ " + Math.ceil(state.time_left) : "";
 
@@ -262,14 +306,56 @@ function leftMessage(names) {
     return names.slice(0, -1).join(", ") + " and " + names[names.length - 1] + " left the game";
 }
 
+const rematchAsks = new Set();
+
 socket.on("game_over", (data) => {
+    gameStatus = "over";
     hideBanner();
+    rematchAsks.clear();
     showOverlay(podiumHtml(data.standings) +
-                '<a class="button" href="' + LOBBY_URL + '">Back to lobby</a>');
+        '<p class="overlay-note">Same players, settings, and bots.</p>' +
+        '<div class="overlay-actions">' +
+            '<button class="button" id="rematch-btn" type="button">Rematch</button>' +
+            '<button class="button secondary" id="leave-match-btn" type="button">Back to lobby</button>' +
+        "</div>" +
+        '<p class="overlay-note" id="rematch-asks"></p>');
+    overlay.classList.add("results");
+    document.getElementById("rematch-btn").addEventListener("click", () => {
+        socket.emit("rematch");
+    });
+    document.getElementById("leave-match-btn").addEventListener("click", () => {
+        const button = document.getElementById("leave-match-btn");
+        button.disabled = true;
+        let left = false;
+        const go = () => {
+            if (left) return;
+            left = true;
+            window.location.href = LOBBY_URL;
+        };
+        socket.emit("leave_room", go);
+        setTimeout(go, 500);
+    });
     playSound("victory");
     stopMusic();
     confetti(90);
     setTimeout(() => confetti(60), 1200);
+});
+
+socket.on("rematch_requested", (data) => {
+    const name = data && data.username;
+    if (!name) return;
+    rematchAsks.add(name);
+    const note = document.getElementById("rematch-asks");
+    if (!note) return;
+    const names = [...rematchAsks];
+    note.textContent = names.length === 1
+        ? names[0] + " wants a rematch"
+        : names.slice(0, -1).join(", ") + " and " + names[names.length - 1] + " want a rematch";
+});
+
+socket.on("return_to_lobby", (data) => {
+    const code = (data && data.code) || ROOM_CODE;
+    window.location.href = LOBBY_URL + "?room=" + encodeURIComponent(code);
 });
 
 function standingsHtml(standings) {
@@ -291,10 +377,24 @@ function escapeHtml(text) {
 function showOverlay(html) {
     overlay.innerHTML = html;
     overlay.classList.add("visible");
+    overlay.classList.remove("results");
 }
 
 function hideOverlay() {
     overlay.classList.remove("visible");
+}
+
+// A dropped socket. Sits above the game, and doesn't replace the countdown or the podium.
+function showReconnect(on) {
+    let note = document.getElementById("reconnect-notice");
+    if (!note) {
+        note = document.createElement("p");
+        note.id = "reconnect-notice";
+        note.className = "leave-notice";
+        document.querySelector(".game-layout").insertBefore(note, document.getElementById("game-frame"));
+    }
+    note.hidden = !on;
+    note.textContent = "Reconnecting… you'll get your animal back";
 }
 
 // ---------- Grandpa ----------
@@ -345,7 +445,8 @@ function handleEvents(events, hamsters) {
 
         if (e.type === "catch") {
             const big = e.points >= 10;
-            popup(e.x, "+" + e.points, big ? "big" : "");
+            popup(e.x, "+" + e.points, (big ? "big " : "") + (isMe ? "mine" : ""));
+            chomp(e.id);
             if (isMe) playSound(big ? "golden" : "catch");
 
         } else if (e.type === "hit") {
@@ -363,6 +464,11 @@ function handleEvents(events, hamsters) {
         } else if (e.type === "grandpa_arrives") {
             showBanner("👴 Grandpa's sneaking snacks!", "", 2200);
             playSound("grandpa");
+            shake();
+
+        } else if (e.type === "frenzy_start") {
+            showBanner("🍽️ Dinner's served!", "frenzy", 2600);
+            playSound("frenzy");
             shake();
 
         } else if (e.type === "chicken_dropped") {
@@ -400,8 +506,24 @@ function handleEvents(events, hamsters) {
 
         } else if (e.type === "slowed") {
             playSound("slowed");
+
+        } else if (e.type === "jump") {
+            if (isMe) playSound("jump");
+
+        } else if (e.type === "bounce") {
+            chomp(e.under);   // whoever got landed on gets squished a little
+            if (isMe || e.under === MY_USER_ID) playSound("bounce");
         }
     });
+}
+
+// Squash-and-bounce whoever caught the food
+function chomp(id) {
+    const el = hamsterEls[id];
+    if (!el) return;
+    el.classList.remove("chomp");
+    void el.offsetWidth;   // restart the animation if they catch twice quickly
+    el.classList.add("chomp");
 }
 
 function spawnBarkRing(x, radius) {
@@ -509,6 +631,9 @@ const SOUNDS = {
     hit:        [[220, 0, 0.18, "triangle", 110], [90, 0, 0.12, "square"]],
     faint:      [[700, 0, 0.6, "sine", 150]],
     grandpa:    [[392, 0, 0.14, "triangle"], [523, 0.15, 0.14, "triangle"], [659, 0.3, 0.25, "triangle"]],
+    frenzy:     [[523, 0, 0.07, "square"], [659, 0.07, 0.07, "square"],
+                 [784, 0.14, 0.07, "square"], [1047, 0.21, 0.07, "square"],
+                 [1319, 0.28, 0.22, "square"]],
     whistle:    [[1400, 0, 0.35, "sine", 600]],
     chicken:    [[523, 0, 0.1, "square"], [659, 0.1, 0.1, "square"],
                  [784, 0.2, 0.1, "square"], [1047, 0.3, 0.3, "square"]],
@@ -518,6 +643,8 @@ const SOUNDS = {
     pounce:     [[220, 0, 0.06, "triangle", 880], [440, 0.06, 0.12, "sine"]],
     bark:       [[180, 0, 0.1, "square"], [120, 0.08, 0.16, "triangle"], [90, 0.18, 0.14, "square"]],
     slowed:     [[392, 0, 0.16, "sine", 196]],
+    jump:       [[300, 0, 0.14, "sine", 700]],
+    bounce:     [[500, 0, 0.1, "triangle", 900], [700, 0.08, 0.08, "triangle", 1100]],
     victory:    [[523, 0, 0.12, "square"], [659, 0.12, 0.12, "square"], [784, 0.24, 0.12, "square"],
                  [1047, 0.36, 0.25, "square"], [784, 0.62, 0.12, "square"], [1047, 0.74, 0.5, "square"]],
 };
@@ -541,10 +668,46 @@ function getAudio() {
     return audioContext;
 }
 
+const SOUND_FILES = {
+    pouch_open: "/static/assets/sounds/hamster_pouch.mp3",   // hamster's Cheek Pouch
+    pounce:     "/static/assets/sounds/cat_pounce.mp3",      // cat's Pounce (e.g. a meow)
+    bark:       "/static/assets/sounds/dog_bark.mp3",        // dog's Bark
+};
+const SOUND_FILE_VOLUME = 0.5;   // 0 = silent, 1 = full volume
+const loadedSoundFiles = {};      // sound name -> decoded audio, once it's loaded
+
+function loadSoundFiles() {
+    const ctx = getAudio();
+    if (!ctx) return;
+    Object.entries(SOUND_FILES).forEach(([name, url]) => {
+        fetch(url)
+            .then((response) => {
+                if (!response.ok) throw new Error("no file");   // not added yet: keep the beep
+                return response.arrayBuffer();
+            })
+            .then((data) => ctx.decodeAudioData(data))
+            .then((audio) => { loadedSoundFiles[name] = audio; })
+            .catch(() => {});
+    });
+}
+
+function playSoundFile(ctx, name) {
+    const source = ctx.createBufferSource();
+    const volume = ctx.createGain();
+    source.buffer = loadedSoundFiles[name];
+    volume.gain.value = SOUND_FILE_VOLUME;
+    source.connect(volume).connect(ctx.destination);
+    source.start();
+}
+
 function playSound(name) {
     if (muted || !SOUNDS[name]) return;
     const ctx = getAudio();
     if (!ctx || ctx.state !== "running") return;
+    if (loadedSoundFiles[name]) {
+        playSoundFile(ctx, name);
+        return;
+    }
     const start = ctx.currentTime;
     SOUNDS[name].forEach(([freq, delay, length, wave, slideTo]) => {
         const osc = ctx.createOscillator();
@@ -587,11 +750,19 @@ updateSoundButton();
 // Unlock sound on the first key press or tap
 document.addEventListener("keydown", getAudio, { once: true });
 document.addEventListener("pointerdown", getAudio, { once: true });
+loadSoundFiles();
 
 // ---------- Background music ----------
 const bgm = document.getElementById("bgm");
 const MUSIC_VOLUME = 0.15;   // 0 = silent, 1 = full volume. Keep it quiet!
+const FRENZY_MUSIC_RATE = 1.4;   // the kitchen theme speeds up during frenzy
 if (bgm) bgm.volume = MUSIC_VOLUME;
+
+function setMusicSpeed(frenzy) {
+    if (!bgm) return;
+    const rate = frenzy ? FRENZY_MUSIC_RATE : 1;
+    if (bgm.playbackRate !== rate) bgm.playbackRate = rate;
+}
 
 function startMusic() {
     if (muted || !bgm) return;
@@ -609,11 +780,279 @@ document.addEventListener("keydown", startMusic, { once: true });
 document.addEventListener("pointerdown", startMusic, { once: true });
 
 
+// ---------- Where animals are drawn ----------
+// JUMP_VELOCITY and GRAVITY must match game/rooms.py, or your jump won't line up
+// with the server and it'll keep getting corrected.
+const JUMP_VELOCITY = 520;
+const GRAVITY = 1600;
+const PREDICT_STEP = 0.05;   // one server tick. Same step the jump math in rooms.py uses.
+const INTERP_DELAY = 100;   // other animals are drawn this many ms in the past
+const SELF_GLIDE = 50;      // your dash still glides, it just isn't predicted from the keys
+const MAX_REPLAY = 0.4;     // don't simulate more than this ahead of the last server update
+
+let inputSeq = 0;
+let sentInputs = [];        // {seq, t, jump} the server hasn't confirmed yet
+let rtt = 30;
+let selfSnap = null;        // last server copy of my animal
+let shownSelf = null;       // what's on screen after a quiet correction
+const motion = {};          // user id -> recent positions, for gliding
+const shownOthers = {};     // user id -> smoothed draw position for everyone else
+
+function rememberMotion(h, t) {
+    let buf = motion[h.id];
+    if (!buf) buf = motion[h.id] = [];
+    const last = buf[buf.length - 1];
+    // Round start teleports everyone back to their spots. Don't glide across the kitchen.
+    if (last && Math.abs(h.x - last.x) > 200) buf.length = 0;
+    const stamp = last && t <= last.t ? last.t + 1 : t;
+    buf.push({ t: stamp, x: h.x, height: h.height || 0, width: h.width });
+    const keep = stamp - 1500;
+    while (buf.length > 2 && buf[0].t < keep) buf.shift();
+
+    if (h.id !== MY_USER_ID) return;
+    noteAck(h.input_seq || 0);
+    selfSnap = {
+        x: h.x,
+        height: h.height || 0,
+        vy: h.vy || 0,
+        width: h.width,
+        speed: h.speed || 0,
+        fainted: Boolean(h.fainted),
+        connected: h.connected !== false,
+        dashing: Boolean(h.dashing),
+        locked: Boolean(h.locked),
+        tArrival: t,
+    };
+}
+
+function noteAck(seq) {
+    // A seq higher than anything this page has sent is from before a rejoin. Ignore it.
+    if (seq < 1 || seq > inputSeq) return;
+    let ackedAt = null;
+    sentInputs = sentInputs.filter((input) => {
+        if (input.seq <= seq) {
+            ackedAt = input.t;
+            return false;
+        }
+        return true;
+    });
+    if (ackedAt != null) {
+        const sample = performance.now() - ackedAt;
+        if (sample > 0 && sample < 2000) rtt = rtt * 0.75 + sample * 0.25;
+    }
+}
+
+function canSteer() {
+    const snap = selfSnap;
+    return gameStatus === "playing" && snap && snap.connected && !snap.fainted
+        && !snap.dashing && !snap.locked;
+}
+
+// Where I should be right now: the server position, plus the keys it hasn't
+// confirmed yet and the sliver of time since that update was sent.
+function predictSelf(now) {
+    const snap = selfSnap;
+    if (!snap) return null;
+    if (gameStatus !== "playing" || snap.fainted || !snap.connected) {
+        return { x: snap.x, height: snap.height, width: snap.width };
+    }
+
+    const sinceArrival = Math.max(0, (now - snap.tArrival) / 1000);
+    const oneWay = rtt / 2000;
+    let oldestMove = 0;
+    let pendingJump = null;
+    sentInputs.forEach((input) => {
+        const age = (now - input.t) / 1000;
+        if (input.jump) {
+            if (!pendingJump || input.t < pendingJump.t) pendingJump = input;
+        } else if (age > oldestMove) {
+            oldestMove = age;
+        }
+    });
+    const lead = Math.min(MAX_REPLAY, Math.max(sinceArrival + oneWay, oldestMove));
+
+    let x = snap.x;
+    if (canSteer()) {
+        let dir = 0;
+        if (keys.left) dir -= 1;
+        if (keys.right) dir += 1;
+        x += dir * snap.speed * lead;
+        const half = snap.width / 2;
+        if (x < half) x = half;
+        if (x > WORLD_WIDTH - half) x = WORLD_WIDTH - half;
+    }
+
+    let height = snap.height;
+    const serverAirborne = snap.height > 0 || snap.vy > 0;
+    if (pendingJump && !serverAirborne && canSteer()) {
+        const jumpAge = Math.min(MAX_REPLAY, (now - pendingJump.t) / 1000);
+        height = jumpHeight(jumpAge);
+    } else {
+        height = coastHeight(snap.height, snap.vy, Math.min(MAX_REPLAY, sinceArrival + oneWay));
+    }
+    return { x: x, height: height, width: snap.width };
+}
+
+function jumpHeight(t) {
+    // Launch, then the same gravity step the server uses, so the hop isn't a different height.
+    return coastHeight(0, JUMP_VELOCITY, t);
+}
+
+function coastHeight(height, vy, t) {
+    let h = height;
+    let v = vy;
+    let left = t;
+    while (left > 1e-6) {
+        const dt = Math.min(PREDICT_STEP, left);
+        if (h > 0 || v > 0) {
+            v -= GRAVITY * dt;
+            h += v * dt;
+            if (h <= 0) {
+                h = 0;
+                v = 0;
+            }
+        }
+        left -= dt;
+    }
+    return h;
+}
+
+// Glide toward the predicted spot. Snapping onto it made every bot shove and
+// every server tick look like a teleport, which is awful on a fast connection.
+// A round reset is the one case that should still jump.
+function glide(current, target, dt, rate) {
+    const delta = target - current;
+    if (Math.abs(delta) < 0.4) return target;
+    return current + delta * (1 - Math.exp(-rate * dt));
+}
+
+function presentSelf(pred, dt) {
+    if (!shownSelf) {
+        shownSelf = { x: pred.x, height: pred.height };
+        return pred;
+    }
+    const dx = pred.x - shownSelf.x;
+    if (Math.abs(dx) > 180 || gameStatus !== "playing") {
+        shownSelf.x = pred.x;
+        shownSelf.height = pred.height;
+    } else {
+        // Soft enough that walking into a bot nudges you, tight enough that a
+        // laggy keypress still shows up within a couple of frames.
+        shownSelf.x = glide(shownSelf.x, pred.x, dt, 14);
+        shownSelf.height = glide(shownSelf.height, pred.height, dt, 28);
+    }
+    if (shownSelf.height < 0) shownSelf.height = 0;
+    return { x: shownSelf.x, height: shownSelf.height, width: pred.width };
+}
+
+function presentOther(id, target, dt) {
+    let shown = shownOthers[id];
+    if (!shown || Math.abs(target.x - shown.x) > 180) {
+        shown = { x: target.x, height: target.height, width: target.width };
+        shownOthers[id] = shown;
+        return shown;
+    }
+    shown.x = glide(shown.x, target.x, dt, 16);
+    shown.height = glide(shown.height, target.height, dt, 16);
+    shown.width = glide(shown.width, target.width, dt, 10);
+    return shown;
+}
+
+function poseForSelf(now, dt) {
+    const pred = predictSelf(now);
+    if (!pred) return null;
+    const jumping = sentInputs.some((input) => input.jump);
+    if (gameStatus === "playing" && (canSteer() || jumping)) {
+        return presentSelf(pred, dt);
+    }
+    const sampled = sampleMotion(MY_USER_ID, now - SELF_GLIDE);
+    if (!sampled) return pred;
+    shownSelf = { x: sampled.x, height: sampled.height };
+    return sampled;
+}
+
+function sampleMotion(id, t) {
+    const buf = motion[id];
+    if (!buf || !buf.length) return null;
+    const first = buf[0];
+    const last = buf[buf.length - 1];
+    if (buf.length === 1 || t <= first.t) return first;
+    if (t >= last.t) {
+        const prev = buf[buf.length - 2];
+        const span = (last.t - prev.t) / 1000;
+        const extra = Math.min(0.08, (t - last.t) / 1000);
+        const vx = span > 0 ? (last.x - prev.x) / span : 0;
+        const vh = span > 0 ? (last.height - prev.height) / span : 0;
+        return {
+            x: last.x + vx * extra,
+            height: Math.max(0, last.height + vh * extra),
+            width: last.width,
+        };
+    }
+    for (let i = 1; i < buf.length; i++) {
+        if (buf[i].t >= t) {
+            const a = buf[i - 1];
+            const b = buf[i];
+            const u = (t - a.t) / (b.t - a.t || 1);
+            return {
+                x: a.x + (b.x - a.x) * u,
+                height: a.height + (b.height - a.height) * u,
+                width: a.width + (b.width - a.width) * u,
+            };
+        }
+    }
+    return last;
+}
+
+function placeHamster(el, pose) {
+    const width = pose.width;
+    const body = 50 + (width - 60) * 0.3;
+    el.style.left = (pose.x - width / 2) + "px";
+    el.style.width = width + "px";
+    el.style.height = body + "px";
+    el.style.top = (FLOOR_Y + 25 - body) + "px";
+    const lift = pose.height || 0;
+    el.style.transform = lift > 0.5 ? "translateY(" + (-lift) + "px)" : "";
+    el.classList.toggle("airborne", lift > 0.5);
+}
+
+let lastRender = performance.now();
+
+function renderHamsters(now) {
+    const dt = Math.min(0.05, Math.max(0, (now - lastRender) / 1000));
+    lastRender = now;
+    Object.keys(hamsterEls).forEach((id) => {
+        const el = hamsterEls[id];
+        if (!el) return;
+        let pose = Number(id) === MY_USER_ID
+            ? poseForSelf(now, dt)
+            : sampleMotion(Number(id), now - INTERP_DELAY);
+        if (pose && Number(id) !== MY_USER_ID) pose = presentOther(Number(id), pose, dt);
+        if (pose) placeHamster(el, pose);
+    });
+}
+
+function animationLoop(now) {
+    renderHamsters(now);
+    requestAnimationFrame(animationLoop);
+}
+requestAnimationFrame(animationLoop);
+
+
 // ---------- Input ----------
 const keys = { left: false, right: false };
 
 function sendInput() {
-    socket.emit("input", { left: keys.left, right: keys.right });
+    inputSeq += 1;
+    sentInputs.push({ seq: inputSeq, t: performance.now(), jump: false });
+    if (sentInputs.length > 40) sentInputs.splice(0, sentInputs.length - 40);
+    socket.emit("input", { left: keys.left, right: keys.right, seq: inputSeq });
+}
+
+function requestJump() {
+    inputSeq += 1;
+    sentInputs.push({ seq: inputSeq, t: performance.now(), jump: true });
+    socket.emit("jump", { seq: inputSeq });
 }
 
 function setKey(direction, pressed) {
@@ -626,10 +1065,13 @@ function setKey(direction, pressed) {
 document.addEventListener("keydown", (e) => {
     if (e.key === "ArrowLeft" || e.key === "a" || e.key === "A") setKey("left", true);
     if (e.key === "ArrowRight" || e.key === "d" || e.key === "D") setKey("right", true);
-    // Space or Shift uses the ability. Ignore the keyboard's auto-repeat.
-    if (e.key === " " || e.code === "Space" || e.key === "Shift") {
-        if (!e.repeat) socket.emit("ability");
+    // Space jumps, X uses the ability. Ignore the keyboard's auto-repeat.
+    if (e.key === " " || e.code === "Space") {
+        if (!e.repeat) requestJump();
         e.preventDefault();
+    }
+    if (e.key === "x" || e.key === "X") {
+        if (!e.repeat) socket.emit("ability");
     }
     if (e.key.startsWith("Arrow") || e.key === " ") e.preventDefault();   // don't scroll the page
 });
@@ -651,6 +1093,13 @@ window.addEventListener("blur", () => {
     btn.addEventListener("pointerdown", () => setKey(direction, true));
     btn.addEventListener("pointerup", () => setKey(direction, false));
     btn.addEventListener("pointerleave", () => setKey(direction, false));
+});
+
+const jumpBtn = document.getElementById("jump-btn");
+jumpBtn.addEventListener("pointerdown", (e) => {
+    e.preventDefault();
+    requestJump();
+    jumpBtn.blur();   // so the next Space press doesn't also "click" the button
 });
 
 const abilityBtn = document.getElementById("ability-btn");
