@@ -23,6 +23,9 @@ ROUND_SECONDS = 30
 FIRST_COUNTDOWN_SECONDS = 5  # a bit longer, so everyone's game page has time to load
 COUNTDOWN_SECONDS = 3
 BREAK_SECONDS = 5          # pause between rounds to show the scores
+# Closing the lobby page and opening the game page disconnects for a moment,
+# so a mid-game drop waits this long before that hamster is actually removed.
+DISCONNECT_GRACE_SECONDS = 8
 
 START_HEARTS = 3
 FAINT_SECONDS = 3
@@ -45,7 +48,25 @@ ITEM_TYPES = {
     "slipper":     {"points": 0,  "bad": True,  "weight": 5},
 }
 
-DEFAULT_SETTINGS = {"rounds": 3, "max_players": 4}
+# Hosts change these from the lobby. The numbers above are the defaults.
+# (low, high, error message shown if the host picks something outside the range)
+SETTING_LIMITS = {
+    "rounds": (1, 5, "Rounds must be 1-5."),
+    "max_players": (2, 4, "Players must be 2-4."),
+    "round_seconds": (10, 120, "Round length must be 10-120 seconds."),
+    "countdown_seconds": (1, 20, "Countdown must be 1-20 seconds."),
+    "break_seconds": (0, 30, "The break must be 0-30 seconds."),
+    "faint_seconds": (1, 15, "Faint time must be 1-15 seconds."),
+}
+
+DEFAULT_SETTINGS = {
+    "rounds": 3,
+    "max_players": 4,
+    "round_seconds": ROUND_SECONDS,
+    "countdown_seconds": COUNTDOWN_SECONDS,
+    "break_seconds": BREAK_SECONDS,
+    "faint_seconds": FAINT_SECONDS,
+}
 
 # ---------- All the rooms that exist right now ----------
 # Kept in the server's memory (not the database) because they change
@@ -68,6 +89,8 @@ class Hamster:
         self.username = username
         self.color = color
         self.connected = True
+        self.socket_id = None          # which browser tab is playing this hamster
+        self.disconnected_at = None    # time.time() when they dropped, or None
         self.moving_left = False
         self.moving_right = False
 
@@ -96,7 +119,8 @@ class Hamster:
         return BASE_SPEED - (BASE_SPEED - MIN_SPEED) * chubbiness
 
     def update(self, dt, now):
-        if self.is_fainted(now):
+        # A player who left isn't steering this hamster (and can't catch).
+        if self.is_fainted(now) or not self.connected:
             return
         direction = 0
         if self.moving_left:
@@ -113,12 +137,12 @@ class Hamster:
         self.food_caught += 1
         self.width = min(MAX_WIDTH, self.width + GROW_PER_CATCH)
 
-    def get_hit(self, now):
+    def get_hit(self, now, faint_seconds=FAINT_SECONDS):
         self.hits_taken += 1
         self.hearts -= 1
         if self.hearts <= 0:
             # Faint! Drop some points, then come back with full hearts
-            self.fainted_until = now + FAINT_SECONDS
+            self.fainted_until = now + faint_seconds
             self.round_score = max(0, self.round_score - FAINT_PENALTY)
             self.hearts = START_HEARTS
 
@@ -131,6 +155,7 @@ class Hamster:
             "width": self.width,
             "hearts": self.hearts,
             "fainted": self.is_fainted(now),
+            "connected": self.connected,
             "round_score": self.round_score,
             "total_score": self.total_score,
         }
@@ -165,6 +190,7 @@ class Room:
         self.items = []
         self.next_item_id = 1
         self.next_spawn_at = 0
+        self.departed = []   # usernames removed this tick because they left the match
 
     # ---------- Lobby ----------
     def is_full(self):
@@ -178,6 +204,30 @@ class Room:
         if self.host_id == user_id and self.players:
             # Pass the host to whoever is left
             self.host_id = next(iter(self.players))
+
+    def apply_settings(self, data):
+        """Apply a host's lobby changes. Returns an error message, or None."""
+        data = data or {}
+        updates = {}
+        for key, (low, high, message) in SETTING_LIMITS.items():
+            if key not in data:
+                continue
+            try:
+                value = int(data[key])
+            except (TypeError, ValueError):
+                return "Those settings don't look right."
+            if not low <= value <= high:
+                return message
+            updates[key] = value
+        max_players = updates.get("max_players", self.settings["max_players"])
+        if max_players < len(self.players):
+            return "There are already more players than that!"
+        self.settings.update(updates)
+        return None
+
+    def opening_countdown(self):
+        # The very first countdown has to be long enough for the game page to load.
+        return max(FIRST_COUNTDOWN_SECONDS, self.settings["countdown_seconds"])
 
     def lobby_dict(self):
         return {
@@ -193,7 +243,7 @@ class Room:
         self.started_at = datetime.utcnow()
         self.round_number = 1
         self.status = "countdown"
-        self.phase_ends_at = now + FIRST_COUNTDOWN_SECONDS
+        self.phase_ends_at = now + self.opening_countdown()
         self._reset_hamsters()
 
     def _reset_hamsters(self):
@@ -201,14 +251,54 @@ class Room:
         for i, h in enumerate(hamsters):
             h.reset_for_round(i, len(hamsters))
 
+    def mark_disconnected(self, user_id, now, socket_id):
+        """The browser dropped. Ignore a stale tab if a newer one already joined."""
+        hamster = self.players.get(user_id)
+        if hamster is None:
+            return False
+        if hamster.socket_id and socket_id and hamster.socket_id != socket_id:
+            return False
+        hamster.connected = False
+        hamster.moving_left = False
+        hamster.moving_right = False
+        hamster.disconnected_at = now
+        return True
+
+    def mark_connected(self, user_id, socket_id):
+        hamster = self.players.get(user_id)
+        if hamster is None:
+            return
+        hamster.connected = True
+        hamster.disconnected_at = None
+        hamster.socket_id = socket_id
+
+    def _drop_leavers(self, now):
+        """Remove hamsters whose player didn't come back within the grace period."""
+        for user_id, hamster in list(self.players.items()):
+            if hamster.disconnected_at is None:
+                continue
+            if now - hamster.disconnected_at < DISCONNECT_GRACE_SECONDS:
+                continue
+            self.departed.append(hamster.username)
+            self.remove_player(user_id)
+            if user_rooms.get(user_id) == self.code:
+                user_rooms.pop(user_id, None)
+
     def update(self, now, dt):
         """Moves the game forward by dt seconds.
-        Returns "round_over", "game_over", or None."""
+        Returns "round_over", "game_over", "abandoned", or None."""
+        self.departed = []
+        self._drop_leavers(now)
+        # Everyone closed the game. Stop the match instead of playing on empty.
+        if not self.players:
+            self.status = "over"
+            return "abandoned"
+
         if self.status == "countdown":
             if now >= self.phase_ends_at:
                 self.status = "playing"
                 self.round_started_at = now
-                self.phase_ends_at = now + ROUND_SECONDS
+                self.phase_ends_at = now + self.settings["round_seconds"]
                 self.items = []
                 self.next_spawn_at = now + 0.5
 
@@ -227,14 +317,14 @@ class Room:
                     self.status = "over"
                     return "game_over"
                 self.status = "round_break"
-                self.phase_ends_at = now + BREAK_SECONDS
+                self.phase_ends_at = now + self.settings["break_seconds"]
                 return "round_over"
 
         elif self.status == "round_break":
             if now >= self.phase_ends_at:
                 self.round_number += 1
                 self.status = "countdown"
-                self.phase_ends_at = now + COUNTDOWN_SECONDS
+                self.phase_ends_at = now + self.settings["countdown_seconds"]
                 self._reset_hamsters()
 
         return None
@@ -243,7 +333,7 @@ class Room:
         if now < self.next_spawn_at:
             return
         # The round gets harder as time goes on: faster items, more often
-        progress = min(1.0, (now - self.round_started_at) / ROUND_SECONDS)
+        progress = min(1.0, (now - self.round_started_at) / self.settings["round_seconds"])
         names = list(ITEM_TYPES)
         weights = [ITEM_TYPES[n]["weight"] for n in names]
         item_type = random.choices(names, weights=weights)[0]
@@ -265,7 +355,7 @@ class Room:
                 catcher = self._closest_hamster_under(item, now)
                 if catcher is not None:
                     if ITEM_TYPES[item.type]["bad"]:
-                        catcher.get_hit(now)
+                        catcher.get_hit(now, self.settings["faint_seconds"])
                     else:
                         catcher.catch(item.type)
                     continue  # item is gone
@@ -278,7 +368,7 @@ class Room:
         # If two hamsters are under the same item, the one closest to its center gets it
         best, best_distance = None, None
         for h in self.players.values():
-            if h.is_fainted(now):
+            if h.is_fainted(now) or not h.connected:
                 continue
             distance = abs(item.x - h.x)
             if distance <= h.width / 2 + ITEM_SIZE / 4:

@@ -58,8 +58,10 @@ function drawHamsters(hamsters) {
         el.style.left = (h.x - h.width / 2) + "px";
         el.style.width = h.width + "px";
         if (!el.parentNode) world.appendChild(el);   // add after positioning, so it doesn't slide in
-        el.querySelector(".hamster-face").textContent = h.fainted ? "😵" : "🐹";
+        const away = h.connected === false;
+        el.querySelector(".hamster-face").textContent = away ? "💤" : (h.fainted ? "😵" : "🐹");
         el.classList.toggle("fainted", h.fainted);
+        el.classList.toggle("away", away);
     });
     removeMissing(hamsterEls, seen);
 }
@@ -140,8 +142,11 @@ function drawScoreboard(hamsters) {
         .sort((a, b) => (b.total_score + b.round_score) - (a.total_score + a.round_score))
         .forEach((h) => {
             const li = document.createElement("li");
-            li.textContent = h.username + ": " + (h.total_score + h.round_score);
+            const away = h.connected === false;
+            li.textContent = h.username + (away ? " (away)" : "") + ": " +
+                (h.total_score + h.round_score);
             if (h.id === MY_USER_ID) li.classList.add("me");
+            if (away) li.classList.add("away");
             board.appendChild(li);
         });
 }
@@ -150,6 +155,21 @@ function drawScoreboard(hamsters) {
 socket.on("round_over", (data) => {
     showOverlay("Round over!<br>" + standingsHtml(data.standings));
 });
+
+socket.on("player_left", (data) => {
+    const names = data.usernames || [];
+    if (!names.length) return;
+    const note = document.getElementById("leave-notice");
+    note.hidden = false;
+    note.textContent = leftMessage(names);
+    clearTimeout(note._timer);
+    note._timer = setTimeout(() => { note.hidden = true; }, 4000);
+});
+
+function leftMessage(names) {
+    if (names.length === 1) return names[0] + " left the game";
+    return names.slice(0, -1).join(", ") + " and " + names[names.length - 1] + " left the game";
+}
 
 socket.on("game_over", (data) => {
     const winner = data.standings[0];

@@ -13,6 +13,12 @@
     font-weight: bold;
 }
 
+.leave-notice {
+    margin: 0;
+    font-weight: bold;
+    color: #8a5a3a;
+}
+
 /* #game-frame fills the page width; #world is always 800x500 inside it and
    game.js scales it down/up with transform: scale(...) */
 #game-frame {
@@ -76,6 +82,11 @@
 
 .hamster.fainted {
     opacity: 0.5;
+}
+
+.hamster.away {
+    opacity: 0.4;
+    filter: grayscale(0.85);
 }
 
 .hamster-face {
@@ -142,6 +153,10 @@
 
 .scoreboard .me {
     font-weight: bold;
+}
+
+.scoreboard .away {
+    opacity: 0.55;
 }
 
 .touch-controls {

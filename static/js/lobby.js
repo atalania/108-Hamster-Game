@@ -49,21 +49,57 @@ socket.on("room_update", (room) => {
         list.appendChild(li);
     });
 
+    currentSettings = room.settings;
     document.getElementById("settings-text").textContent =
-        room.settings.rounds + " rounds · up to " + room.settings.max_players + " players";
+        room.settings.rounds + " rounds · up to " + room.settings.max_players + " players · " +
+        room.settings.round_seconds + "s rounds · " +
+        room.settings.countdown_seconds + "s countdown · " +
+        room.settings.break_seconds + "s break · " +
+        room.settings.faint_seconds + "s faint";
 
     const amHost = room.host_id === MY_USER_ID;
     document.getElementById("start-btn").classList.toggle("hidden", !amHost);
     document.getElementById("waiting-text").classList.toggle("hidden", amHost);
+    document.getElementById("host-settings").classList.toggle("hidden", !amHost);
+    if (amHost) fillTimeSettings(room.settings);
+});
+
+["round-seconds", "countdown-seconds", "break-seconds", "faint-seconds"].forEach((id) => {
+    document.getElementById(id).addEventListener("change", sendTimeSettings);
 });
 
 socket.on("lobby_error", (data) => {
     errorText.textContent = data.message;
+    if (currentSettings) fillTimeSettings(currentSettings);
 });
 
 socket.on("game_starting", (data) => {
     window.location.href = "/game/" + data.code;
 });
+
+let currentSettings = null;
+let fillingTimeSettings = false;
+
+function fillTimeSettings(settings) {
+    fillingTimeSettings = true;
+    document.getElementById("round-seconds").value = settings.round_seconds;
+    document.getElementById("countdown-seconds").value = settings.countdown_seconds;
+    document.getElementById("break-seconds").value = settings.break_seconds;
+    document.getElementById("faint-seconds").value = settings.faint_seconds;
+    fillingTimeSettings = false;
+}
+
+function sendTimeSettings() {
+    if (fillingTimeSettings || !currentSettings) return;
+    socket.emit("update_settings", {
+        rounds: currentSettings.rounds,
+        max_players: currentSettings.max_players,
+        round_seconds: Number(document.getElementById("round-seconds").value),
+        countdown_seconds: Number(document.getElementById("countdown-seconds").value),
+        break_seconds: Number(document.getElementById("break-seconds").value),
+        faint_seconds: Number(document.getElementById("faint-seconds").value),
+    });
+}
 
 function showNoRoom() {
     inRoomSection.classList.add("hidden");
