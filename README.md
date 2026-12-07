@@ -1,2 +1,376 @@
-# 108-Hamster-Game
-Catch falling food with your friends as hamsters in this multiplayer game!
+# 🐹 Hamster Game (title TBD, details not final)
+
+## 1. What's the game?
+
+Grandpa is sitting at the kitchen table, sneaking food scraps off the edge for the family hamsters. Every player is a hamster on the kitchen floor, and everyone tries to catch the falling food.
+
+- You can only move **left and right**.
+- Each **round lasts 30 seconds**. A match is 3 rounds by default, and the host can change that.
+- **Good food** gives points: a seed is 1, cheese or a carrot is 3, and the rare golden seed is 10.
+- **Bad stuff** (a fork, a hot pepper, a slipper) costs you one of your 3 hearts. Lose all 3 and your hamster faints for a few seconds and drops some points.
+- Every catch makes your hamster **chubbier**. A chubbier hamster catches more but moves slower. Everyone goes back to normal size each round.
+- The highest total score at the end wins. Your best single-round score is saved as your **personal record**.
+
+---
+
+## 2. What we're using 
+
+| Tool | What it's for 
+|---|---|
+| **Python + Flask** | The server and page routes 
+| **Jinja templates** | Our HTML pages, filled in with data
+| **CSS** | Making it look nice 
+| **JavaScript + fetch (AJAX)** | Updating parts of a page without reloading 
+| **Flask-SQLAlchemy (ORM)** | The database, using Python classes instead of raw SQL
+| **SQLite** (on our computers) / **PostgreSQL** (on the live site) | Where the data actually lives 
+| **Flask-Bcrypt** | Hashing and salting passwords 
+| **Flask-Login** | Keeping people logged in
+| **python-dotenv + `.env`** | Keeping secrets out of GitHub
+| **Flask-SocketIO + Socket.IO JS** | Real-time stuff (lobbies and the game)
+| **Flask-Admin** | An admin page for managing the data
+| **Render** | Hosting the live website 
+
+
+---
+
+## 3. Who does what
+
+| Person | Job | Short version |
+|---|---|---|
+| **Arielle Talania** | Primary game mechanics + art | the project skeleton and main game functionalities, connecting everything at the end |
+| **Teammate A** | Accounts, security, hosting | Sign-up, login, logout, the User model, the admin page, getting the site live |
+| **Teammate B** | Pages, lobby, stats | All the regular pages, the lobby, profile, leaderboard, saving match results |
+| **Teammate C** | Extras | TBD since one of the teammates are missing in action, so currently just all around help with whatever needs to be done if everyone else is overloaded |
+
+**Rule of thumb:** Everyone else can also contribute to the game mechanics themselves, it's not just me (Arielle) who can, so feel free to work on that as well when you're done with your parts. 
+
+---
+
+## 4. First-time setup (everyone do this)
+
+Do these steps in order. If any step fails, copy the error message and post it in the group chat.
+
+1. **Install Python** (3.11 or newer) from python.org. On Windows, **tick "Add Python to PATH"** during install. Check that it worked by typing `python --version` in a terminal (on a Mac, use `python3` everywhere).
+2. **Install Git** if you don't have it (git-scm.com). Check with `git --version`.
+3. **Clone the repo.** 
+   ```
+   git clone <repo link>
+   cd <repo folder name>
+   ```
+4. **Make a virtual environment**. It keeps this project's packages separate from everything else on your computer.
+   ```
+   python -m venv venv
+   ```
+5. **Turn it on.** You need to do this **every time** you open a new terminal for the project.
+   - Windows: `venv\Scripts\activate`
+   - Mac: `source venv/bin/activate`
+
+   You'll see `(venv)` at the start of your terminal line when it's on.
+6. **Install the packages:**
+   ```
+   pip install -r requirements.txt
+   ```
+7. **Make your `.env` file.** Make a new file named exactly `.env` in the main folder with this in it:
+   ```
+   SECRET_KEY=any-long-random-text-is-fine-locally
+   DATABASE_URL=
+   ```
+   Leave `DATABASE_URL` empty on your own computer. The app will use a local SQLite file instead. ⚠️ **Never commit the `.env` file.** It's already in `.gitignore`.
+8. **Create the database tables:**
+   ```
+   python create_db.py
+   ```
+9. **Run the app:**
+   ```
+   python app.py
+   ```
+   Then open `http://localhost:5000` in your browser. If you see the site, you're good to go.
+
+**Tip:** If you ever change a model (add a column, etc.), delete the `instance/game.sqlite` file and run `python create_db.py` again. Your local test accounts will be wiped, which is fine.
+
+---
+
+## 5. Folder layout (and who owns what)
+
+I (Arielle) will set up this skeleton first, so every file already exists and runs. You just fill in your parts.
+
+```
+app.py              ← Arielle (starts everything; ask before editing)
+create_db.py        ← Arielle
+models.py           ← A writes User; B writes Match and MatchPlayer
+auth.py             ← A  (sign-up, login, logout routes)
+admin.py            ← A  (Flask-Admin setup)
+pages.py            ← B  (lobby, profile, leaderboard routes + their API routes)
+game/               ← Arielle (game logic, rooms, Socket.IO events)
+templates/
+  base.html         ← B  (shared layout: nav bar, fonts, etc.)
+  index.html        ← B  (landing page)
+  login.html        ← B builds the page; A makes the form actually work
+  signup.html       ← same as above
+  lobby.html        ← B
+  game.html         ← Arielle
+  profile.html      ← B
+  leaderboard.html  ← B
+static/
+  css/              ← B (except game.css, which is Arielle's)
+  js/               ← each person makes their own file, e.g. lobby.js
+  assets/           ← Arielle (art and sounds)
+requirements.txt    ← tell Arielle if you need to add a package
+```
+
+If you need to change a file you don't own, just send a quick message to the owner first.
+
+---
+
+## 6. How we use Git 
+
+Like last time, everyone needs to work on their **own branch** and don't push to `main`. Just in case people forget, here's your guide to copy paste if needed. 
+
+**Starting your branch (one time only):**
+
+```
+git checkout -b your-branch-name
+```
+
+Use `auth` for A, `pages` for B, `game` for Arielle, and `extras` for C.
+
+**Saving your work:**
+
+```
+git add .
+git commit -m "short description of what you did"
+git push
+```
+
+**Getting other people's latest work into your branch:**
+
+```
+git checkout main
+git pull
+git checkout your-branch-name
+git merge main
+```
+
+**When a feature is done:** Open a **Pull Request** on GitHub from your branch into `main`, and post in the group chat so I can check it and merge it.
+
+---
+
+## 7. How our parts connect
+
+As long as everyone sticks to these names, all our parts will plug together at the end. **Don't rename anything here without telling the group.**
+
+### 7a. Page routes
+
+**Teammate A's routes.** These use normal HTML forms that POST, then redirect:
+
+| Route | What it does |
+|---|---|
+| `GET /signup` and `POST /signup` | Show the sign-up page / make a new account (form fields: `username`, `password`), then log them in and redirect to `/lobby` |
+| `GET /login` and `POST /login` | Show the login page / log in, then redirect to `/lobby` |
+| `GET /logout` | Log out and redirect to `/` |
+| `/admin` | The Flask-Admin page (admins only) |
+
+**Teammate B's routes.** Pages are rendered with Jinja templates, and the `/api/...` routes return JSON for fetch:
+
+| Route | What it does |
+|---|---|
+| `GET /` | Landing page |
+| `GET /lobby` | Lobby page (must be logged in) |
+| `GET /profile` | The logged-in player's profile, with stats filled in by Jinja |
+| `GET /leaderboard` | Leaderboard page |
+| `GET /api/leaderboard` | Leaderboard data as JSON, for refreshing without reloading |
+| `PUT /api/me/color` | Change your hamster color (JSON body: `color`). Returns 200, or 400 for a bad color |
+
+**Sign-up rules:**
+
+- Usernames are 3–20 characters, using only letters, numbers, and underscores.
+- Passwords are at least 8 characters.
+- Usernames must be unique.
+
+**Error messages:** "That username is taken," "Wrong username or password." For login, don't say which of the two was wrong. Show errors with Flask's `flash()` or by passing an `error` variable to the template.
+
+**Arielle's route:** `GET /game/<room_code>` is the game page (must be logged in).
+
+### 7b. Who's logged in? (A gives this to everyone)
+
+Once A sets up Flask-Login, **everyone** can use `current_user` to get the logged-in player's `id`, `username`, and `hamster_color`:
+
+- **In Python routes:** add `@login_required` above a route to block logged-out people.
+- **Inside Socket.IO events:** `current_user` works there too.
+- **In Jinja templates:** `{{ current_user.username }}`.
+
+### 7c. The function Teammate B gives Arielle
+
+**`save_match_result(result)`**, in `pages.py`, saves a finished match. The game calls it once, when a match ends. `result` is a Python dictionary with:
+
+- `room_code`: like `"HAM42"`
+- `rounds` and `max_players`: the settings used
+- `started_at` and `ended_at`: Python datetimes
+- `players`: a list with one dictionary per player, and each has:
+  - `user_id`
+  - `total_score`
+  - `food_caught`
+  - `hits_taken`
+  - `best_round_score`
+  - `placement` (1 = winner)
+
+**B, you can test this before the game exists.** Just call it yourself with made-up players, then check that the rows show up in the database (Flask-Admin makes this really easy to check).
+
+### 7d. Lobby events (Socket.IO): Teammate B's lobby page uses these
+
+The server handles all of these. B only needs to `socket.emit(...)` when buttons are clicked, and use `socket.on(...)` to update the page when messages come back. 
+
+**The lobby page sends:**
+
+| Event | When | Includes |
+|---|---|---|
+| `create_room` | "Create Room" clicked | nothing |
+| `join_room` | "Join" clicked | `code` |
+| `leave_room` | "Leave" clicked | nothing |
+| `update_settings` | Host changes a setting | `rounds` (1–5), `max_players` (2–4) |
+| `start_game` | Host clicks "Start" | nothing |
+
+**The server sends back:**
+
+| Event | Meaning | Includes |
+|---|---|---|
+| `room_update` | Something in the lobby changed, so redraw the lobby | `code`, `host_id`, `players` (each with `id`, `username`, `hamster_color`), `settings` |
+| `lobby_error` | Something went wrong | `message` (e.g., "Room is full"). Show it on the page |
+| `game_starting` | The host started the game | `code`. Send everyone to `/game/<code>` |
+
+Only the host should see the settings controls and the "Start" button. Compare `current_user.id` with `host_id` to know if you're the host. You can put the user id into the page with Jinja so your JavaScript can read it.
+
+---
+
+## 8. Database models (Flask-SQLAlchemy)
+
+These are Python classes in `models.py`. Each class becomes a table.
+
+**Teammate A writes `User`:**
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | Integer | Primary key |
+| `username` | String | Unique, not nullable |
+| `password_hash` | String | From Flask-Bcrypt. **Never** store the real password |
+| `hamster_color` | String | Default: `"brown"` |
+| `is_admin` | Boolean | Default: False. Only admins can open `/admin` |
+| `created_at` | DateTime | Default: now |
+
+**Teammate B writes `Match` and `MatchPlayer`:**
+
+`Match`: one row per match.
+
+| Column | Type |
+|---|---|
+| `id` | Integer, primary key |
+| `room_code` | String |
+| `rounds` | Integer |
+| `max_players` | Integer |
+| `started_at` | DateTime |
+| `ended_at` | DateTime |
+| `winner_id` | Integer, ForeignKey to `user.id` |
+
+`MatchPlayer`: one row for each player in each match.
+
+| Column | Type |
+|---|---|
+| `id` | Integer, primary key |
+| `match_id` | Integer, ForeignKey to `match.id` |
+| `user_id` | Integer, ForeignKey to `user.id` |
+| `total_score` | Integer |
+| `food_caught` | Integer |
+| `hits_taken` | Integer |
+| `best_round_score` | Integer |
+| `placement` | Integer |
+
+Add `db.relationship` links so you can do things like `user.match_players` and `match.players`.
+
+**We never write raw SQL strings.** Using the ORM protects us from SQL injection.
+
+---
+
+## 9. Checklists (optional)
+
+Tick things off as you go so we can keep track.
+
+### 🔐 Teammate A: accounts, security, hosting
+
+- [ ] Write the `User` model in `models.py`
+- [ ] Make a Render account and get the skeleton site live. Do this early since hosting problems are much easier to fix now than on Dec 13
+- [ ] On Render, create a free PostgreSQL database and put its URL in Render's **Environment** settings as `DATABASE_URL`, plus a long random `SECRET_KEY`. These go in Render's settings, **not** in GitHub
+- [ ] `/signup`: check the rules, hash the password with Flask-Bcrypt's `generate_password_hash`, save the user, log them in with Flask-Login's `login_user`
+- [ ] `/login`: find the user with `User.query.filter_by(...)`, check the password with `check_password_hash`, then `login_user`
+- [ ] `/logout` with `logout_user`
+- [ ] Set up Flask-Login so `current_user` and `@login_required` work for everyone
+- [ ] `/admin` with Flask-Admin: views for User, Match, and MatchPlayer. **Hide the `password_hash` column**, and only let users with `is_admin = True` in
+- [ ] **Bonus security (pick one or both):**
+  - **Brute-force protection**: after 5 wrong passwords, lock that account for 5 minutes. Add `failed_logins` and `locked_until` columns to `User`
+  - Make sure no secrets are anywhere in the code (they should only be in `.env` and Render settings)
+- [ ] Test the live site with real sign-ups, on your phone too
+
+### 📄 Teammate B: pages, lobby, stats
+
+- [ ] `base.html` with a nav bar, and other pages that `{% extends %}` it
+- [ ] Rough versions of all your pages (they can be ugly for now, it's fine)
+- [ ] Sign-up and login forms with the exact field names from section 7a (`username`, `password`)
+- [ ] Lobby page: create/join buttons, room code input, player list, host settings, start button
+- [ ] Hook up the lobby events from section 7d 
+- [ ] Write the `Match` and `MatchPlayer` models
+- [ ] `save_match_result`, tested with fake data
+- [ ] Profile page: games played, wins, total food caught, personal record (highest `best_round_score`), hamster color
+- [ ] Color picker that uses `fetch` to call `PUT /api/me/color` without reloading the page
+- [ ] Leaderboard page plus `GET /api/leaderboard`. Fun titles to include: 🏆 **Top Score** (highest personal record), 🍔 **Chubbiest Hamster** (most food caught in one match), 🛡️ **Iron Stomach** (fewest hits taken, minimum 5 games played)
+- [ ] Make the pages look nice and match the game's style 
+
+### 🎮 Arielle Talania: game + art
+
+- [ ] Project skeleton (all the files above, running locally) and `requirements.txt`
+- [ ] The game with placeholder shapes: movement, falling items, catching, hearts, rounds
+- [ ] The game server with Flask-SocketIO: rooms, lobby events, spawning, catch and hit checks, scores, and Python classes for `Room`, `Hamster`, and `FallingItem`
+- [ ] Connect the game to `current_user` (A) and `save_match_result` (B)
+- [ ] Swap in the real art around Dec 11
+- [ ] Chubbiness, fainting, the countdown, polish
+
+### 🧩 Teammate C: extras
+
+- [ ] TBD, since one of the teammates is currently missing in action. 
+
+---
+
+## 10. Testing before the demo
+
+- [ ] Sign up, log out, and log back in
+- [ ] A wrong password shows an error
+- [ ] You can't open the lobby, game, or profile page while logged out
+- [ ] A normal user can't open `/admin`
+- [ ] A username like `<script>alert(1)</script>` gets rejected by the sign-up rules (XSS check)
+- [ ] Create a room on one device and join it from another (try a phone)
+- [ ] The host can change settings; other players can't
+- [ ] Play a full match with 3–4 people at once
+- [ ] Results show up on the profile, the leaderboard, and the admin page afterward
+- [ ] Leaving in the middle of a game doesn't break things for everyone else
+
+---
+
+## 11. The demo plan
+
+1. **Intro + pitch** (Teammate C, or whoever has the slides): what the game is, and which course topics we used.
+2. **Sign up and log in live** (A): explain password hashing and salting, plus any bonus security.
+3. **Lobby** (B): create a room, have the others join, change settings.
+4. **Play a match live** (everyone plays): explain how WebSockets keep everyone in sync.
+5. **Profile, leaderboard, and admin page** (B and A): show that the results were saved.
+
+**Before the demo:** Open the live site about 10 minutes early. Render's free hosting "falls asleep" when nobody uses it, so it needs a minute to wake up.
+
+---
+
+## 12. When you get stuck
+
+- **Check the lecture slides first.** Almost everything we do has an example there.
+- When you ask, include:
+  - What you were trying to do
+  - The **exact** error message (a screenshot works)
+  - What you already tried
+- **The most common problem:** forgetting to turn on the virtual environment. If you get "No module named flask," check for `(venv)` in your terminal.
+- Search the error message online, or ask an AI to explain it. Just make sure you understand whatever you paste in, because you might have to explain it during the demo.
