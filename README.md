@@ -177,7 +177,6 @@ As long as everyone sticks to these names, all our parts will plug together at t
 | `GET /profile` | The logged-in player's profile, with stats filled in by Jinja |
 | `GET /leaderboard` | Leaderboard page |
 | `GET /api/leaderboard` | Leaderboard data as JSON, for refreshing without reloading |
-| `PUT /api/me/color` | Change your hamster color (JSON body: `color`). Returns 200, or 400 for a bad color |
 
 **Sign-up rules:**
 
@@ -318,9 +317,7 @@ Tick things off as you go so we can keep track.
 - [ ] Lobby page: create/join buttons, room code input, player list, host settings, start button
 - [ ] The lobby events in `static/js/lobby.js` already work. Read through it (it's short!), then add the **host settings controls** (rounds and max players) that send `update_settings`
 - [ ] `save_match_result` in `pages.py`, tested with fake data
-- [ ] Profile page: games played, wins, total food caught, personal record (highest `best_round_score`), hamster color
-- [ ] Color picker that uses `fetch` to call `PUT /api/me/color` without reloading the page
-- [ ] (Planned) Animal and skin picker on the profile page: hamster, cat, or dog. This needs an `animal` column added to `User` in `models.py`, and Arielle will draw the skins
+- [ ] Profile page: games played, wins, total food caught, personal record (highest `best_round_score`). Animal and color are picked in the lobby, not here
 - [ ] Leaderboard page plus `GET /api/leaderboard`. Fun titles to include: 🏆 **Top Score** (highest personal record), 🍔 **Chubbiest Hamster** (most food caught in one match), 🛡️ **Iron Stomach** (fewest hits taken, minimum 5 games played)
 - [ ] Make the pages look nice and match the game's style 
 

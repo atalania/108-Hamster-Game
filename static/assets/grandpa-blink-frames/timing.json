@@ -1,0 +1,35 @@
+{
+  "width": 1254,
+  "height": 1254,
+  "loop": true,
+  "frames": [
+    {
+      "file": "frames/grandpa_00.png",
+      "duration_ms": 2600
+    },
+    {
+      "file": "frames/grandpa_01.png",
+      "duration_ms": 38
+    },
+    {
+      "file": "frames/grandpa_02.png",
+      "duration_ms": 34
+    },
+    {
+      "file": "frames/grandpa_03.png",
+      "duration_ms": 70
+    },
+    {
+      "file": "frames/grandpa_04.png",
+      "duration_ms": 42
+    },
+    {
+      "file": "frames/grandpa_05.png",
+      "duration_ms": 48
+    },
+    {
+      "file": "frames/grandpa_06.png",
+      "duration_ms": 120
+    }
+  ]
+}

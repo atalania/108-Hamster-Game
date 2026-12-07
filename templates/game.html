@@ -12,15 +12,21 @@
     <div class="hud">
         <span id="round-text">Round -</span>
         <span id="timer-text">30</span>
-        <span id="my-hearts"></span>
+        <span class="hud-right">
+            <span id="my-hearts"></span>
+            <button id="sound-btn" class="sound-btn" title="Sound on/off">🔊</button>
+        </span>
     </div>
     <p id="leave-notice" class="leave-notice" hidden></p>
 
     <!-- The world is always 800x500 inside; game.js scales it to fit the screen -->
     <div id="game-frame">
         <div id="world">
-            <div class="table-edge"><span class="grandpa">👴</span></div>
-            <div class="floor"></div>
+            <!-- Layers, back to front: kitchen (background), grandpa, table (foreground),
+                 then food and animals (added by game.js), then banners and the overlay -->
+            <img id="grandpa" class="grandpa" src="{{ url_for('static', filename='assets/grandpa/grandpa_00.png') }}" alt="">
+            <img class="foreground" src="{{ url_for('static', filename='assets/kitchen-layers/foreground.png') }}" alt="">
+            <div id="banner" class="banner"></div>
             <div id="overlay" class="overlay"></div>
         </div>
     </div>

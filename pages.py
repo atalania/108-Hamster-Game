@@ -2,7 +2,7 @@
 # The regular pages (Jinja templates), the JSON API routes for
 # fetch/AJAX, and saving finished matches to the database.
 
-from flask import Blueprint, render_template, request, jsonify
+from flask import Blueprint, render_template, jsonify
 from flask_login import login_required, current_user
 
 from extensions import db
@@ -36,7 +36,7 @@ def profile():
         "food_caught": 0,
         "personal_record": 0,
     }
-    return render_template("profile.html", stats=stats, colors=HAMSTER_COLORS)
+    return render_template("profile.html", stats=stats)
 
 
 @pages_bp.route("/leaderboard")
@@ -51,20 +51,6 @@ def api_leaderboard():
     #    "chubbiest": {...}, "iron_stomach": {...}}
     # Look up: SQLAlchemy order_by(...desc()), limit(...), func.max, func.count
     return jsonify({"top_scores": []})
-
-
-@pages_bp.route("/api/me/color", methods=["PUT"])
-@login_required
-def api_set_color():
-    data = request.get_json(silent=True) or {}
-    color = data.get("color")
-
-    # TODO (Teammate B):
-    # 1. If color isn't one of HAMSTER_COLORS, return
-    #      jsonify({"msg": "Not a valid color"}), 400
-    # 2. Otherwise set current_user.hamster_color = color, db.session.commit()
-    #    and return jsonify({"msg": "Color updated"}), 200
-    return jsonify({"msg": "Not built yet (Teammate B's TODO in pages.py)"}), 501
 
 
 def save_match_result(result):

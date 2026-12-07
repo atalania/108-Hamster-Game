@@ -1,5 +1,5 @@
 <!-- profile.html (owner: Teammate B)
-     pages.py passes in "stats" and "colors". -->
+     pages.py passes in "stats". Animal and color are picked in the lobby. -->
 {% extends "base.html" %}
 
 {% block title %}{{ current_user.username }} - Hamster Snack Attack{% endblock %}
@@ -14,18 +14,5 @@
         <div class="stat"><span>{{ stats.food_caught }}</span>Snacks caught</div>
         <div class="stat"><span>{{ stats.personal_record }}</span>Personal record</div>
     </div>
-</section>
-
-<section class="card">
-    <h2>Hamster color</h2>
-    <div class="color-picker">
-        {% for name, hex in colors.items() %}
-            <button class="color-swatch {% if name == current_user.hamster_color %}selected{% endif %}"
-                    data-color="{{ name }}" style="background: {{ hex }}" title="{{ name }}"></button>
-        {% endfor %}
-    </div>
-    <!-- TODO (Teammate B): when a swatch is clicked, use fetch to send
-         PUT /api/me/color with JSON {"color": name}, then update the "selected" class
-         (no page reload needed) -->
 </section>
 {% endblock %}
