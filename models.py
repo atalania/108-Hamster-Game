@@ -32,10 +32,6 @@ class User(UserMixin, db.Model):
     password_hash = db.Column(db.String(128), nullable=False)   # NEVER the real password
     hamster_color = db.Column(db.String(20), nullable=False, default="brown")
 
-    # TODO (Teammate A): add a user.animal column (String, default "hamster"),
-    # then uncomment the line below and delete the animal property.
-    # The property is only here so the game runs before that column exists.
-    
     animal = db.Column(db.String(10), nullable=False, default="hamster")
     is_admin = db.Column(db.Boolean, nullable=False, default=False)
     failed_logins = db.Column(db.Integer, nullable=False, default=0)
