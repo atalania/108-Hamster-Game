@@ -16,6 +16,8 @@ class SecureAdminIndexView(AdminIndexView):
         # Send unauthorized or signed-out visitors to the login route
         return redirect(url_for("auth.login"))
 
+class UserAdminView(ModelView):
+    """Admin view for User records using only real database columns."""
 
 class UserAdminView(ModelView):
     """Admin view for managing User records safely."""
