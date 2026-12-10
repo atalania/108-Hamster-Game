@@ -119,8 +119,17 @@ socket.on("lobby_error", (data) => {
     if (currentSettings) fillTimeSettings(currentSettings);
 });
 
+let leavingForGame = false;
+
 socket.on("game_starting", (data) => {
+    leavingForGame = true;
     window.location.href = "/game/" + data.code;
+});
+
+// Closed the tab or opened another page without Leave Room.
+window.addEventListener("pagehide", (event) => {
+    if (event.persisted || leavingForGame || !currentRoom) return;
+    socket.emit("abandon");
 });
 
 let currentSettings = null;

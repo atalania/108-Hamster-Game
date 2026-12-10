@@ -26,10 +26,8 @@ FIRST_COUNTDOWN_SECONDS = 5  # a bit longer, so everyone's game page has time to
 COUNTDOWN_SECONDS = 3
 BREAK_SECONDS = 3          # pause between rounds to show the scores
 # Closing the lobby page and opening the game page disconnects for a moment.
-# A refresh or a laggy socket reconnect takes longer than that hop, so the
-# hamster stays in the match long enough for the same browser to claim it
-# again instead of being removed.
-DISCONNECT_GRACE_SECONDS = 60
+# A refresh does too. Longer than this means they left, so their animal is removed.
+DISCONNECT_GRACE_SECONDS = 8
 
 START_HEARTS = 3
 FAINT_SECONDS = 3
@@ -566,6 +564,11 @@ class Room:
         # Humans moving from the results screen back to this same lobby. A disconnect
         # in that moment keeps their seat (and their animal) instead of removing them.
         self.holding_seats = set()
+        # User ids who clicked Rematch while someone else was still the host.
+        self.rematch_requests = set()
+        # Set when the host is removed outside the lobby, so the podium can say so.
+        self.former_host_name = None
+        self.pending_host_left = None
 
         # status: "lobby" -> "countdown" -> "playing" -> "round_break" -> ... -> "over"
         self.status = "lobby"
@@ -670,15 +673,33 @@ class Room:
         humans = [h for h in self.players.values() if not h.is_bot]
         return bool(humans) and all(h.confirmed and h.animal and h.color for h in humans)
 
+    def _replacement_host(self):
+        """The next human who should host. Someone still connected goes first."""
+        humans = [hamster for hamster in self.players.values() if not hamster.is_bot]
+        for hamster in humans:
+            if hamster.connected:
+                return hamster
+        return humans[0] if humans else None
+
     def remove_player(self, user_id):
-        self.players.pop(user_id, None)
+        hamster = self.players.pop(user_id, None)
         self.holding_seats.discard(user_id)
-        if self.host_id == user_id:
-            # Pass the host to a human. A bot never hosts.
-            for hamster in self.players.values():
-                if not hamster.is_bot:
-                    self.host_id = hamster.user_id
-                    break
+        self.rematch_requests.discard(user_id)
+        if hamster is None or self.host_id != user_id:
+            return
+        replacement = self._replacement_host()
+        if replacement is None:
+            return
+        # Pass the host to a human. A bot never hosts.
+        self.host_id = replacement.user_id
+        if self.status == "lobby":
+            return
+        self.former_host_name = hamster.username
+        if self.status == "over":
+            self.pending_host_left = {
+                "host_id": replacement.user_id,
+                "left_username": hamster.username,
+            }
 
     def apply_settings(self, data):
         """Apply a host's lobby changes. Returns an error message, or None."""
@@ -767,6 +788,9 @@ class Room:
         self.chicken_dropped = False
         self.frenzy = False
         self.holding_seats = set()
+        self.rematch_requests = set()
+        self.former_host_name = None
+        self.pending_host_left = None
         for hamster in self.players.values():
             hamster.total_score = 0
             hamster.food_caught = 0

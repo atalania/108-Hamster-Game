@@ -4,7 +4,8 @@
 // The SERVER runs the real game (game/rooms.py). 20 times a second it sends a
 // "state" message with where every hamster and item is. Your own animal doesn't
 // wait for that: it moves the moment you press a key, and a server update only
-// nudges it if the two disagree. Everyone else glides between those updates.
+// nudges it if the two disagree. Everyone else, the food, and Grandpa glide
+// between those updates, and keep coasting briefly if a packet is late.
 //
 // Drawing uses plain HTML elements moved with CSS. Swap the
 // emoji/colored boxes for real art by changing makeHamster() and makeItem().
@@ -22,6 +23,7 @@ const world = document.getElementById("world");
 const overlay = document.getElementById("overlay");
 const hamsterEls = {};   // user id -> element
 const itemEls = {};      // item id -> element
+const itemTrack = {};    // item id -> last server position, speed, and where it's drawn
 
 // ---------- Connecting ----------
 let reconnecting = false;
@@ -29,6 +31,14 @@ let gameStatus = null;
 
 socket.on("connect", () => {
     socket.emit("join_game", { code: ROOM_CODE });
+});
+
+// Set when this page is supposed to unload (rematch sends everyone back to the lobby).
+// Any other unload — closing the tab, or opening a different page — drops the animal.
+let keepSeat = false;
+window.addEventListener("pagehide", (event) => {
+    if (event.persisted || keepSeat) return;
+    socket.emit("abandon");
 });
 
 // The server keeps your hamster for a while after the socket drops (see
@@ -59,6 +69,21 @@ socket.on("game_error", (data) => {
 });
 
 // ---------- Drawing ----------
+const ANIMAL_POSES = ["idle", "catch", "flinch", "faint"];
+const preloadedAnimals = new Set();
+
+function preloadAnimal(animal, color) {
+    // The first catch, flinch, or faint used to decode its PNG mid-game and hitch.
+    if (!animal || !color) return;
+    const key = animal + "_" + color;
+    if (preloadedAnimals.has(key)) return;
+    preloadedAnimals.add(key);
+    ANIMAL_POSES.forEach((pose) => {
+        const img = new Image();
+        img.src = "/static/assets/" + animal + "/" + animal + "_" + color + "_" + pose + ".png";
+    });
+}
+
 socket.on("state", (state) => {
     gameStatus = state.status;
     if (reconnecting && socket.connected) reconnecting = false;
@@ -77,6 +102,7 @@ function drawHamsters(hamsters) {
     const now = performance.now();
     hamsters.forEach((h) => {
         seen.add(h.id);
+        preloadAnimal(h.animal, h.color);
         let el = hamsterEls[h.id];
         if (!el) {
             el = makeHamster(h);
@@ -167,6 +193,7 @@ function floorName(player) {
 
 function drawItems(items) {
     const seen = new Set();
+    const now = performance.now();
     items.forEach((item) => {
         seen.add(item.id);
         let el = itemEls[item.id];
@@ -174,11 +201,58 @@ function drawItems(items) {
             el = makeItem(item);
             itemEls[item.id] = el;
         }
-        el.style.transform = "translate(" + (item.x - ITEM_SIZE / 2) + "px, " +
-                             (item.y - ITEM_SIZE / 2) + "px)";
-        if (!el.parentNode) world.appendChild(el);   // add after positioning, so it doesn't slide in
+        noteItemMotion(item, now);
+        if (!el.parentNode) {
+            placeItem(el, itemTrack[item.id]);   // position before it joins, so it doesn't slide in
+            world.appendChild(el);
+        }
     });
-    removeMissing(itemEls, seen);
+    Object.keys(itemEls).forEach((id) => {
+        if (!seen.has(Number(id))) {
+            itemEls[id].remove();
+            delete itemEls[id];
+            delete itemTrack[id];
+        }
+    });
+}
+
+function noteItemMotion(item, now) {
+    let track = itemTrack[item.id];
+    if (!track) {
+        itemTrack[item.id] = {
+            x: item.x, y: item.y, vx: 0, vy: 0,
+            updated: now, errX: 0, errY: 0, shownX: item.x, shownY: item.y,
+        };
+        return;
+    }
+    // Where it's drawn right now. A new snapshot must not teleport it;
+    // the difference is an error that the animation frame eases away.
+    const elapsed = Math.min(COAST_SECONDS, Math.max(0, (now - track.updated) / 1000));
+    const shownX = track.x + track.vx * elapsed + track.errX;
+    const shownY = track.y + track.vy * elapsed + track.errY;
+    const dt = (now - track.updated) / 1000;
+    if (dt > 0.001 && dt < 0.5) {
+        const vx = (item.x - track.x) / dt;
+        const vy = (item.y - track.y) / dt;
+        // A bark tug jumps sideways in one tick. That isn't a lasting speed.
+        track.vx = Math.abs(vx) > 250 ? 0 : vx;
+        track.vy = Math.abs(vy) > 800 ? 0 : vy;
+    } else if (dt >= 0.5) {
+        track.vx = 0;
+        track.vy = 0;
+    }
+    track.x = item.x;
+    track.y = item.y;
+    track.updated = now;
+    track.errX = shownX - item.x;
+    track.errY = shownY - item.y;
+    track.shownX = shownX;
+    track.shownY = shownY;
+}
+
+function placeItem(el, track) {
+    el.style.transform = "translate(" + (track.shownX - ITEM_SIZE / 2) + "px, " +
+        (track.shownY - ITEM_SIZE / 2) + "px)";
 }
 
 // Server item types (game/rooms.py) don't match the filenames in static/assets/items/.
@@ -211,78 +285,114 @@ function removeMissing(elements, seenIds) {
     });
 }
 
+const hudText = {};
+
+function setText(id, text) {
+    if (hudText[id] === text) return;
+    hudText[id] = text;
+    const el = document.getElementById(id);
+    if (el) el.textContent = text;
+}
+
 function drawHud(state) {
-    document.getElementById("round-text").textContent =
+    setText("round-text",
         "Round " + state.round + " / " + state.total_rounds +
-        (state.frenzy ? "  ·  2×" : "");
-    document.getElementById("timer-text").textContent =
-        state.status === "playing" ? "⏱ " + Math.ceil(state.time_left) : "";
+        (state.frenzy ? "  ·  2×" : ""));
+    setText("timer-text",
+        state.status === "playing" ? "⏱ " + Math.ceil(state.time_left) : "");
 
     const me = state.hamsters.find((h) => h.id === MY_USER_ID);
     if (me) {
-        document.getElementById("my-hearts").textContent =
-            "❤️".repeat(me.hearts) + "🤍".repeat(3 - me.hearts);
+        const hearts = Math.max(0, Math.min(3, me.hearts));
+        setText("my-hearts", "❤️".repeat(hearts) + "🤍".repeat(3 - hearts));
         drawAbilityHud(me);
     }
 
     if (state.status === "countdown") {
         const secondsLeft = Math.ceil(state.time_left);
-        showOverlay("Round " + state.round + "<br><big>" + secondsLeft + "</big>");
-        if (secondsLeft !== lastCountdownNumber && secondsLeft <= 3 && secondsLeft > 0) {
-            playSound("tick");
+        const key = state.round + ":" + secondsLeft;
+        if (key !== countdownKey) {
+            countdownKey = key;
+            showOverlay("Round " + state.round + "<br><big>" + secondsLeft + "</big>");
+            if (secondsLeft !== lastCountdownNumber && secondsLeft <= 3 && secondsLeft > 0) {
+                playSound("tick");
+            }
+            lastCountdownNumber = secondsLeft;
         }
-        lastCountdownNumber = secondsLeft;
     } else if (state.status === "playing") {
+        countdownKey = "";
         if (lastStatus === "countdown") playSound("go");
         hideOverlay();
+    } else {
+        countdownKey = "";
     }
     lastStatus = state.status;
 }
 
 let lastStatus = null;
 let lastCountdownNumber = null;
+let countdownKey = "";
+let abilityStatusClass = "";
+let abilityMeter = "";
 
 function drawAbilityHud(me) {
     const hud = document.getElementById("ability-hud");
     if (!me.ability_name) {
-        hud.hidden = true;
+        if (!hud.hidden) hud.hidden = true;
         return;
     }
-    hud.hidden = false;
-    document.getElementById("ability-icon").textContent = me.ability_icon || "";
-    document.getElementById("ability-name").textContent = me.ability_name;
-    const abilityBtn = document.getElementById("ability-btn");
-    if (abilityBtn && me.ability_icon) abilityBtn.textContent = me.ability_icon;
+    if (hud.hidden) hud.hidden = false;
+    setText("ability-icon", me.ability_icon || "");
+    setText("ability-name", me.ability_name);
+    if (me.ability_icon) setText("ability-btn", me.ability_icon);
 
     const left = me.cooldown_left || 0;
     const total = me.cooldown_total || 1;
     const status = document.getElementById("ability-status");
     const fill = document.getElementById("ability-meter-fill");
     if (left <= 0) {
-        status.textContent = "Ready";
-        status.className = "ability-status ready";
-        fill.style.width = "100%";
+        setText("ability-status", "Ready");
+        if (abilityStatusClass !== "ability-status ready") {
+            abilityStatusClass = "ability-status ready";
+            status.className = abilityStatusClass;
+        }
+        if (abilityMeter !== "100%") {
+            abilityMeter = "100%";
+            fill.style.width = abilityMeter;
+        }
     } else {
-        status.textContent = left.toFixed(1) + "s";
-        status.className = "ability-status";
-        fill.style.width = Math.max(0, 100 * (1 - left / total)) + "%";
+        setText("ability-status", left.toFixed(1) + "s");
+        if (abilityStatusClass !== "ability-status") {
+            abilityStatusClass = "ability-status";
+            status.className = abilityStatusClass;
+        }
+        const width = Math.max(0, 100 * (1 - left / total)) + "%";
+        if (abilityMeter !== width) {
+            abilityMeter = width;
+            fill.style.width = width;
+        }
     }
 }
 
 function drawScoreboard(hamsters) {
     const board = document.getElementById("scoreboard");
+    const ranked = [...hamsters].sort((a, b) =>
+        (b.total_score + b.round_score) - (a.total_score + a.round_score));
+    const key = ranked.map((h) =>
+        h.id + ":" + (h.total_score + h.round_score) + ":" + (h.connected === false ? "0" : "1")
+    ).join("|");
+    if (key === hudText.scoreboard) return;
+    hudText.scoreboard = key;
     board.innerHTML = "";
-    [...hamsters]
-        .sort((a, b) => (b.total_score + b.round_score) - (a.total_score + a.round_score))
-        .forEach((h) => {
-            const li = document.createElement("li");
-            const away = h.connected === false;
-            li.textContent = displayName(h) + (away ? " (away)" : "") + ": " +
-                (h.total_score + h.round_score);
-            if (h.id === MY_USER_ID) li.classList.add("me");
-            if (away) li.classList.add("away");
-            board.appendChild(li);
-        });
+    ranked.forEach((h) => {
+        const li = document.createElement("li");
+        const away = h.connected === false;
+        li.textContent = displayName(h) + (away ? " (away)" : "") + ": " +
+            (h.total_score + h.round_score);
+        if (h.id === MY_USER_ID) li.classList.add("me");
+        if (away) li.classList.add("away");
+        board.appendChild(li);
+    });
 }
 
 // ---------- Round and game results ----------
@@ -307,19 +417,25 @@ function leftMessage(names) {
 }
 
 const rematchAsks = new Set();
+let currentHostId = null;
+let hostLeft = false;
 
 socket.on("game_over", (data) => {
     gameStatus = "over";
     hideBanner();
     rematchAsks.clear();
-    showOverlay(podiumHtml(data.standings) +
+    currentHostId = data.host_id;
+    hostLeft = Boolean(data.host_left);
+    showOverlay('<div id="podium-root">' + podiumHtml(data.standings) + "</div>" +
         '<p class="overlay-note">Same players, settings, and bots.</p>' +
         '<div class="overlay-actions">' +
             '<button class="button" id="rematch-btn" type="button">Rematch</button>' +
             '<button class="button secondary" id="leave-match-btn" type="button">Back to lobby</button>' +
         "</div>" +
+        '<p class="overlay-note" id="host-left-note" hidden></p>' +
         '<p class="overlay-note" id="rematch-asks"></p>');
     overlay.classList.add("results");
+    applyHostLeft();
     document.getElementById("rematch-btn").addEventListener("click", () => {
         socket.emit("rematch");
     });
@@ -341,6 +457,29 @@ socket.on("game_over", (data) => {
     setTimeout(() => confetti(60), 1200);
 });
 
+socket.on("host_left", (data) => {
+    if (!data || data.host_id == null) return;
+    currentHostId = data.host_id;
+    hostLeft = true;
+    const root = document.getElementById("podium-root");
+    if (root && data.standings) root.innerHTML = podiumHtml(data.standings);
+    applyHostLeft();
+});
+
+function applyHostLeft() {
+    const note = document.getElementById("host-left-note");
+    if (!note) return;
+    if (!hostLeft) {
+        note.hidden = true;
+        note.textContent = "";
+        return;
+    }
+    note.hidden = false;
+    note.textContent = currentHostId === MY_USER_ID
+        ? "The host has left. You're the host now."
+        : "The host has left.";
+}
+
 socket.on("rematch_requested", (data) => {
     const name = data && data.username;
     if (!name) return;
@@ -354,6 +493,7 @@ socket.on("rematch_requested", (data) => {
 });
 
 socket.on("return_to_lobby", (data) => {
+    keepSeat = true;
     const code = (data && data.code) || ROOM_CODE;
     window.location.href = LOBBY_URL + "?room=" + encodeURIComponent(code);
 });
@@ -400,17 +540,40 @@ function showReconnect(on) {
 // ---------- Grandpa ----------
 const grandpaEl = document.getElementById("grandpa");
 const GRANDPA_WIDTH = 116;   // keep the same as .grandpa width in game.css
+let grandpaTrack = null;     // last server x, speed, and where he's drawn
 
-// Show him where the server says he is, or lower him back behind the table
+// Show him where the server says he is, or lower him back behind the table.
+// The animation frame moves him between snapshots (see renderGrandpa).
 function drawGrandpa(grandpa) {
     if (grandpa) {
-        grandpaEl.style.left = (grandpa.x - GRANDPA_WIDTH / 2) + "px";
+        noteGrandpaMotion(grandpa, performance.now());
         grandpaEl.classList.remove("leaving");
         grandpaEl.classList.add("visible");
     } else if (grandpaEl.classList.contains("visible") && !grandpaEl.classList.contains("leaving")) {
+        grandpaTrack = null;
         grandpaEl.classList.add("leaving");
         setTimeout(() => grandpaEl.classList.remove("visible", "leaving"), 300);
     }
+}
+
+function noteGrandpaMotion(grandpa, now) {
+    if (!grandpaTrack) {
+        grandpaTrack = { x: grandpa.x, vx: 0, updated: now, errX: 0 };
+        grandpaEl.style.left = (grandpa.x - GRANDPA_WIDTH / 2) + "px";
+        return;
+    }
+    const elapsed = Math.min(COAST_SECONDS, Math.max(0, (now - grandpaTrack.updated) / 1000));
+    const shownX = grandpaTrack.x + grandpaTrack.vx * elapsed + grandpaTrack.errX;
+    const dt = (now - grandpaTrack.updated) / 1000;
+    if (dt > 0.001 && dt < 0.5) {
+        const vx = (grandpa.x - grandpaTrack.x) / dt;
+        grandpaTrack.vx = Math.abs(vx) > 700 ? 0 : vx;
+    } else if (dt >= 0.5) {
+        grandpaTrack.vx = 0;
+    }
+    grandpaTrack.x = grandpa.x;
+    grandpaTrack.updated = now;
+    grandpaTrack.errX = shownX - grandpa.x;
 }
 
 // Blink animation (frame file + how long to show it, from timing.json)
@@ -518,12 +681,19 @@ function handleEvents(events, hamsters) {
 }
 
 // Squash-and-bounce whoever caught the food
+function restartClass(el, className) {
+    // Dropping and re-adding on the next frame restarts the animation.
+    // Reading offsetWidth here used to force a layout in the middle of a catch.
+    el.classList.remove(className);
+    requestAnimationFrame(() => {
+        if (el.isConnected) el.classList.add(className);
+    });
+}
+
 function chomp(id) {
     const el = hamsterEls[id];
     if (!el) return;
-    el.classList.remove("chomp");
-    void el.offsetWidth;   // restart the animation if they catch twice quickly
-    el.classList.add("chomp");
+    restartClass(el, "chomp");
 }
 
 function spawnBarkRing(x, radius) {
@@ -566,10 +736,7 @@ function hideBanner() {
 }
 
 function shake() {
-    const frame = document.getElementById("game-frame");
-    frame.classList.remove("shake");
-    void frame.offsetWidth;   // restart the animation even if it's already playing
-    frame.classList.add("shake");
+    restartClass(document.getElementById("game-frame"), "shake");
 }
 
 // ---------- Podium ending ----------
@@ -787,6 +954,7 @@ const JUMP_VELOCITY = 520;
 const GRAVITY = 1600;
 const PREDICT_STEP = 0.05;   // one server tick. Same step the jump math in rooms.py uses.
 const INTERP_DELAY = 100;   // other animals are drawn this many ms in the past
+const COAST_SECONDS = 0.15; // keep moving this long when a snapshot is late
 const SELF_GLIDE = 50;      // your dash still glides, it just isn't predicted from the keys
 const MAX_REPLAY = 0.4;     // don't simulate more than this ahead of the last server update
 
@@ -980,7 +1148,7 @@ function sampleMotion(id, t) {
     if (t >= last.t) {
         const prev = buf[buf.length - 2];
         const span = (last.t - prev.t) / 1000;
-        const extra = Math.min(0.08, (t - last.t) / 1000);
+        const extra = Math.min(COAST_SECONDS, (t - last.t) / 1000);
         const vx = span > 0 ? (last.x - prev.x) / span : 0;
         const vh = span > 0 ? (last.height - prev.height) / span : 0;
         return {
@@ -1018,9 +1186,7 @@ function placeHamster(el, pose) {
 
 let lastRender = performance.now();
 
-function renderHamsters(now) {
-    const dt = Math.min(0.05, Math.max(0, (now - lastRender) / 1000));
-    lastRender = now;
+function renderHamsters(now, dt) {
     Object.keys(hamsterEls).forEach((id) => {
         const el = hamsterEls[id];
         if (!el) return;
@@ -1032,8 +1198,34 @@ function renderHamsters(now) {
     });
 }
 
+function renderFalling(now, dt) {
+    Object.keys(itemEls).forEach((id) => {
+        const el = itemEls[id];
+        const track = itemTrack[id];
+        if (!el || !track) return;
+        const elapsed = Math.min(COAST_SECONDS, Math.max(0, (now - track.updated) / 1000));
+        track.errX = glide(track.errX, 0, dt, 18);
+        track.errY = glide(track.errY, 0, dt, 18);
+        track.shownX = track.x + track.vx * elapsed + track.errX;
+        track.shownY = track.y + track.vy * elapsed + track.errY;
+        placeItem(el, track);
+    });
+}
+
+function renderGrandpa(now, dt) {
+    if (!grandpaTrack) return;
+    const elapsed = Math.min(COAST_SECONDS, Math.max(0, (now - grandpaTrack.updated) / 1000));
+    grandpaTrack.errX = glide(grandpaTrack.errX, 0, dt, 16);
+    const x = grandpaTrack.x + grandpaTrack.vx * elapsed + grandpaTrack.errX;
+    grandpaEl.style.left = (x - GRANDPA_WIDTH / 2) + "px";
+}
+
 function animationLoop(now) {
-    renderHamsters(now);
+    const dt = Math.min(0.05, Math.max(0, (now - lastRender) / 1000));
+    lastRender = now;
+    renderHamsters(now, dt);
+    renderFalling(now, dt);
+    renderGrandpa(now, dt);
     requestAnimationFrame(animationLoop);
 }
 requestAnimationFrame(animationLoop);
