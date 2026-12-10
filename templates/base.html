@@ -19,7 +19,9 @@
             {% if current_user.is_authenticated %}
                 <a href="{{ url_for('pages.lobby') }}">Play</a>
                 <a href="{{ url_for('pages.profile') }}">{{ current_user.username }}</a>
-                <a href="{{ url_for('auth.logout') }}">Log out</a>
+                <form class="nav-form" method="post" action="{{ url_for('auth.logout') }}">
+                    <button class="link-button" type="submit">Log out</button>
+                </form>
             {% else %}
                 <a href="{{ url_for('auth.login') }}">Log in</a>
                 <a class="button small" href="{{ url_for('auth.signup') }}">Sign up</a>
@@ -38,5 +40,20 @@
     </main>
 
     {% block scripts %}{% endblock %}
+    <script>
+        // Holding a button on a phone otherwise opens Copy / Paste / Select.
+        document.addEventListener("contextmenu", (event) => {
+            const node = event.target.nodeType === 1 ? event.target : event.target.parentElement;
+            if (node && node.closest("button, .button, input[type='submit']")) {
+                event.preventDefault();
+            }
+        });
+        document.addEventListener("selectstart", (event) => {
+            const node = event.target.nodeType === 1 ? event.target : event.target.parentElement;
+            if (node && node.closest("button, .button, input[type='submit']")) {
+                event.preventDefault();
+            }
+        });
+    </script>
 </body>
 </html>

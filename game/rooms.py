@@ -10,9 +10,8 @@
 import random
 import string
 import threading
-from datetime import datetime
 
-from models import ANIMALS, HAMSTER_COLORS
+from models import ANIMALS, HAMSTER_COLORS, utcnow
 
 # ---------- Tuning ----------
 WORLD_WIDTH = 800          # the game world is 800 x 500 "units"; the browser scales it
@@ -132,6 +131,9 @@ ITEM_TYPES = {
     "slipper":     {"points": 0,  "bad": True,  "weight": 5},
     "chicken":     {"points": 10, "bad": False, "weight": 0},   # only grandpa drops this
 }
+# Worked out once here, instead of on every spawn
+SPAWN_NAMES = list(ITEM_TYPES)
+SPAWN_WEIGHTS = [ITEM_TYPES[name]["weight"] for name in SPAWN_NAMES]
 
 # Hosts change these from the lobby. The numbers above are the defaults.
 # (low, high, error message shown if the host picks something outside the range)
@@ -195,13 +197,7 @@ class Hamster:
         self.hits_taken = 0
         self.best_round_score = 0
 
-        # Bot brain. Humans leave these alone.
-        self.bot_next_think = 0
-        self.bot_target_id = None
-        self.bot_mode = "idle"         # "chase", "dodge", or "idle"
-        self.bot_threat_x = None
-        self.bot_item_error = {}       # item id -> how far off this bot thinks it will land
-
+        # Position, hearts, abilities, jumping, and the bot brain all start in here.
         self.reset_for_round(0, 1)
 
     def reset_for_round(self, index, player_count):
@@ -234,12 +230,13 @@ class Hamster:
         self.bounce_vx = 0             # sideways slide while bouncing off someone's back
         self.bounces = 0               # bounces in a row
         self.just_landed = False
+        # Bot brain. Humans leave these alone.
         self.bot_jump_check_at = 0
         self.bot_next_think = 0
         self.bot_target_id = None
-        self.bot_mode = "idle"
+        self.bot_mode = "idle"         # "chase", "dodge", or "idle"
         self.bot_threat_x = None
-        self.bot_item_error = {}
+        self.bot_item_error = {}       # item id -> how far off this bot thinks it will land
 
     def is_fainted(self, now):
         return now < self.fainted_until
@@ -372,6 +369,12 @@ class Hamster:
         self.dash_speed = 0
         self.dash_grace_until = 0
 
+    def _clamp_x(self):
+        # Stay inside the kitchen. Also needed after growing: an animal pressed
+        # against a wall would otherwise poke through it until it next moved.
+        half = self.width / 2
+        self.x = max(half, min(WORLD_WIDTH - half, self.x))
+
     def catch(self, item_type, now, points=None):
         self.last_catch_at = now
         if points is None:
@@ -379,6 +382,7 @@ class Hamster:
         self.round_score += points
         self.food_caught += 1
         self.width = min(MAX_WIDTH, self.width + GROW_PER_CATCH)
+        self._clamp_x()
         if item_type == "chicken":
             self.boost_until = now + BOOST_SECONDS
 
@@ -398,6 +402,7 @@ class Hamster:
         self.last_catch_at = now
         self.food_caught += 1
         self.width = min(MAX_WIDTH, self.width + GROW_PER_CATCH)
+        self._clamp_x()
         if item_type == "chicken":
             self.boost_until = now + BOOST_SECONDS
         return True
@@ -518,13 +523,26 @@ class Hamster:
             return "catch"
         return "idle"
         
-    def to_dict(self, now):
+    def roster_dict(self):
+        # Things that don't change during a match. Sent once (see Room.roster),
+        # not 20 times a second inside every "state" message.
         ability = ABILITIES.get(self.animal)
-        cooldown_left = max(0.0, self.ability_ready_at - now)
         return {
             "id": self.user_id,
             "username": self.username,
             "color": self.color,
+            "animal": self.animal,
+            "is_bot": self.is_bot,
+            "ability_name": ability["name"] if ability else "",
+            "ability_icon": ability["icon"] if ability else "",
+            "cooldown_total": ability["cooldown"] if ability else 0,
+        }
+
+    def to_dict(self, now):
+        # Only what changes from tick to tick. game.js adds the roster_dict() fields back in.
+        cooldown_left = max(0.0, self.ability_ready_at - now)
+        return {
+            "id": self.user_id,
             "x": round(self.x, 1),
             "width": self.width,
             "hearts": self.hearts,
@@ -532,10 +550,8 @@ class Hamster:
             "connected": self.connected,
             "round_score": self.round_score,
             "total_score": self.total_score,
-            "animal": self.animal,
             "pose": self.pose(now),
             "boosted": self.is_boosted(now),
-            "is_bot": self.is_bot,
             "facing": self.facing,
             "pouch_open": self.pouch_is_open(now),
             "stored": len(self.stored),
@@ -546,10 +562,7 @@ class Hamster:
             "speed": round(self.speed(now), 1),
             "locked": now < self.move_lock_until,
             "input_seq": self.last_input_seq,
-            "ability_name": ability["name"] if ability else "",
-            "ability_icon": ability["icon"] if ability else "",
             "cooldown_left": round(cooldown_left, 2),
-            "cooldown_total": ability["cooldown"] if ability else 0,
         }
 
 
@@ -588,6 +601,7 @@ class Room:
         self.started_at = None
 
         self.items = []
+        self._item_index = {}   # item id -> item, rebuilt each tick for the bots
         self.next_item_id = 1
         self.next_spawn_at = 0
         self.departed = []   # usernames removed this tick because they left the match
@@ -774,13 +788,17 @@ class Room:
                 "hamster_color": h.color,
                 "confirmed": h.confirmed,
                 "is_bot": h.is_bot,
+                "connected": h.connected,
             } for h in self.players.values()],
             "settings": self.settings,
         }
 
     # ---------- Match flow ----------
     def start_match(self, now):
-        self.started_at = datetime.utcnow()
+        self.started_at = utcnow()
+        # Seats held for the rematch trip are done with. Anyone still away is
+        # handled by the normal grace period in _drop_leavers from here on.
+        self.holding_seats = set()
         self.round_number = 1
         self.status = "countdown"
         self.phase_ends_at = now + self.opening_countdown()
@@ -931,9 +949,7 @@ class Room:
             return
         # The round gets harder as time goes on: faster items, more often
         progress = min(1.0, (now - self.round_started_at) / self.settings["round_seconds"])
-        names = list(ITEM_TYPES)
-        weights = [ITEM_TYPES[n]["weight"] for n in names]
-        item_type = random.choices(names, weights=weights)[0]
+        item_type = random.choices(SPAWN_NAMES, weights=SPAWN_WEIGHTS)[0]
         x = random.uniform(ITEM_SIZE, WORLD_WIDTH - ITEM_SIZE)
         # (Food now falls from the table edge, a shorter drop, so it moves a bit slower)
         speed = random.uniform(130, 180) + 130 * progress
@@ -1166,8 +1182,6 @@ class Room:
             open_until = hamster.pouch_open_until
             if not force and (open_until == 0 or now < open_until):
                 continue
-            if not force and not hamster.stored and open_until == 0:
-                continue
             count, points = hamster.bank_pouch()
             if count:
                 self.events.append({
@@ -1240,6 +1254,9 @@ class Room:
 
     def _update_bots(self, now):
         tuning = BOT_TUNING.get(self.settings.get("bot_difficulty", "normal"), BOT_TUNING["normal"])
+        # Bots look items up by id several times a tick. Items don't change
+        # until after the bots have moved, so one lookup table covers the tick.
+        self._item_index = {item.id: item for item in self.items}
         for hamster in self.players.values():
             if not hamster.is_bot:
                 continue
@@ -1327,10 +1344,7 @@ class Room:
     def _item_by_id(self, item_id):
         if item_id is None:
             return None
-        for item in self.items:
-            if item.id == item_id:
-                return item
-        return None
+        return self._item_index.get(item_id)
 
     def _bot_choose_target(self, hamster, now, tuning):
         # Keep the current snack until it's gone or the bot can no longer get under it.
@@ -1532,6 +1546,13 @@ class Room:
         return False
 
     # ---------- Sending data ----------
+    def roster(self):
+        return [h.roster_dict() for h in self.players.values()]
+
+    def roster_key(self):
+        # Changes whenever someone joins, leaves, or switches animal/color.
+        return tuple((h.user_id, h.animal, h.color) for h in self.players.values())
+
     def state_dict(self, now):
         return {
             "status": self.status,
@@ -1582,7 +1603,7 @@ class Room:
             "rounds": self.settings["rounds"],
             "max_players": self.settings["max_players"],
             "started_at": self.started_at,
-            "ended_at": datetime.utcnow(),
+            "ended_at": utcnow(),
             "players": [{k: p[k] for k in ("user_id", "total_score", "food_caught",
                                            "hits_taken", "best_round_score", "placement")}
                         for p in humans],

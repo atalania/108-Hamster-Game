@@ -53,7 +53,7 @@ async function loadLeaderboard() {
         }
 
         if (data.iron_stomach) {
-            ironEl.textContent = `${data.iron_stomach.username} (${data.iron_stomach.hits_taken} hits)`;
+            ironEl.textContent = `${data.iron_stomach.username} (${data.iron_stomach.avg_hits} hits/game)`;
         } else {
             ironEl.textContent = "Needs 5+ games";
         }

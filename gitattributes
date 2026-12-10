@@ -1,0 +1,8 @@
+# Store text files with LF line endings in the repo, whatever each computer uses.
+# Without this, opening a file on Windows can turn every line into a "change".
+* text=auto
+
+# Never touch these
+*.png binary
+*.webp binary
+*.mp3 binary

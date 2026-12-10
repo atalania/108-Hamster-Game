@@ -14,6 +14,15 @@ if (roomFromUrl) {
     socket.emit("join_room", { code: roomFromUrl });
 }
 
+// A Wi-Fi blip drops the socket, and Socket.IO reconnects on its own. The server
+// holds your seat for a few seconds, so ask for it back as soon as we're connected.
+let rejoining = false;
+socket.on("connect", () => {
+    if (!currentRoom) return;
+    rejoining = true;
+    socket.emit("join_room", { code: currentRoom.code });
+});
+
 const noRoomSection = document.getElementById("no-room");
 const inRoomSection = document.getElementById("in-room");
 const codeInput = document.getElementById("code-input");
@@ -37,6 +46,7 @@ document.getElementById("start-btn").addEventListener("click", () => {
 document.getElementById("leave-btn").addEventListener("click", () => {
     socket.emit("leave_room");
     history.replaceState(null, "", window.location.pathname);
+    currentRoom = null;   // so a reconnect doesn't rejoin, and closing the tab doesn't "abandon"
     showNoRoom();
 });
 
@@ -74,6 +84,7 @@ document.getElementById("change-character-btn").addEventListener("click", () => 
 socket.on("room_update", (room) => {
     // room = {code, host_id, players: [{id, username, animal, color, confirmed}], settings}
     errorText.textContent = "";
+    rejoining = false;
     currentRoom = room;
     noRoomSection.classList.add("hidden");
     inRoomSection.classList.remove("hidden");
@@ -116,6 +127,13 @@ socket.on("room_update", (room) => {
 
 socket.on("lobby_error", (data) => {
     errorText.textContent = data.message;
+    if (rejoining) {
+        // We were away too long and the room closed (or filled up) meanwhile.
+        rejoining = false;
+        currentRoom = null;
+        showNoRoom();
+        return;
+    }
     if (currentSettings) fillTimeSettings(currentSettings);
 });
 
@@ -176,7 +194,9 @@ function renderPlayers(room) {
 
         const status = document.createElement("span");
         status.className = "player-status";
-        if (player.confirmed) {
+        if (!player.is_bot && player.connected === false) {
+            status.textContent = "reconnecting…";
+        } else if (player.confirmed) {
             status.textContent = player.color + " " + player.animal;
         } else if (player.animal || player.color) {
             status.textContent = "still choosing";

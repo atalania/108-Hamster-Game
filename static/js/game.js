@@ -72,6 +72,13 @@ socket.on("game_error", (data) => {
 const ANIMAL_POSES = ["idle", "catch", "flinch", "faint"];
 const preloadedAnimals = new Set();
 
+function preloadImage(src) {
+    // Download and decode now, so the first time it's drawn doesn't hitch.
+    const img = new Image();
+    img.src = src;
+    if (img.decode) img.decode().catch(() => {});
+}
+
 function preloadAnimal(animal, color) {
     // The first catch, flinch, or faint used to decode its PNG mid-game and hitch.
     if (!animal || !color) return;
@@ -79,14 +86,30 @@ function preloadAnimal(animal, color) {
     if (preloadedAnimals.has(key)) return;
     preloadedAnimals.add(key);
     ANIMAL_POSES.forEach((pose) => {
-        const img = new Image();
-        img.src = "/static/assets/" + animal + "/" + animal + "_" + color + "_" + pose + ".png";
+        preloadImage("/static/assets/" + animal + "/" + animal + "_" + color + "_" + pose + ".png");
     });
 }
+
+// Names, animals, colors, and abilities. These don't change during a match, so the
+// server sends them once ("roster") instead of inside every "state" message.
+let roster = {};   // user id -> {username, animal, color, is_bot, ability_name, ...}
+
+function setRoster(players) {
+    roster = {};
+    (players || []).forEach((player) => { roster[player.id] = player; });
+}
+
+socket.on("roster", (data) => setRoster(data && data.players));
 
 socket.on("state", (state) => {
     gameStatus = state.status;
     if (reconnecting && socket.connected) reconnecting = false;
+    if (state.roster) setRoster(state.roster);
+    // Put the roster fields back on each animal. One we don't know yet (a state that
+    // arrived a moment before the roster) is skipped for this one tick.
+    state.hamsters = state.hamsters
+        .filter((h) => roster[h.id])
+        .map((h) => Object.assign(h, roster[h.id]));
     drawHamsters(state.hamsters);
     drawItems(state.items);
     drawGrandpa(state.grandpa);
@@ -114,11 +137,10 @@ function drawHamsters(hamsters) {
 
         // Pick the right picture, e.g. /static/assets/cat/cat_gray_catch.png
         const src = "/static/assets/" + h.animal + "/" + h.animal + "_" + h.color + "_" + h.pose + ".png";
-        const img = el.querySelector(".hamster-sprite");
+        const img = el._img;
         if (img.getAttribute("src") !== src) {
             img.setAttribute("src", src);   // only change it when the pose actually changes
         }
-        img.style.setProperty("--face", h.facing < 0 ? "-1" : "1");
 
         if (!el.parentNode) world.appendChild(el);
         const away = h.connected === false;
@@ -129,7 +151,7 @@ function drawHamsters(hamsters) {
         el.classList.toggle("dashing", Boolean(h.dashing));
         el.classList.toggle("slowed", Boolean(h.slowed));
 
-        const badge = el.querySelector(".pouch-badge");
+        const badge = el._badge;
         if (h.stored > 0 || h.pouch_open) {
             badge.hidden = false;
             badge.textContent = String(h.stored || 0);
@@ -139,13 +161,13 @@ function drawHamsters(hamsters) {
 
         // A fading copy of the cat, left where it is this frame. Next frame the cat
         // has moved on, so these pile up into a short trail.
-        if (h.dashing) {
+        if (h.dashing && el._placed) {
             const ghost = img.cloneNode();
             ghost.className = "dash-trail";
-            ghost.style.left = el.style.left;
-            ghost.style.top = el.style.top;
-            ghost.style.width = el.style.width;
-            ghost.style.height = el.style.height;
+            ghost.style.left = el._left + "px";
+            ghost.style.top = el._top + "px";
+            ghost.style.width = el._w + "px";
+            ghost.style.height = el._h + "px";
             world.appendChild(ghost);
             ghost.addEventListener("animationend", () => ghost.remove());
             setTimeout(() => ghost.remove(), 400);
@@ -178,6 +200,9 @@ function makeHamster(h) {
     el.appendChild(img);
     el.appendChild(name);
     el.appendChild(badge);
+    // Kept on the element so the 20-per-second update doesn't search for them each time
+    el._img = img;
+    el._badge = badge;
     return el;
 }
 
@@ -267,6 +292,9 @@ const ITEM_FILES = {
     slipper: "slipper",
     chicken: "golden_fried_chicken",
 };
+// Golden seeds and the chicken are rare, so they were often loaded for the first
+// time mid-round, right when they mattered most.
+Object.values(ITEM_FILES).forEach((file) => preloadImage("/static/assets/items/" + file + ".png"));
 
 function makeItem(item) {
     const el = document.createElement("div");
@@ -543,6 +571,19 @@ const grandpaEl = document.getElementById("grandpa");
 const GRANDPA_WIDTH = 116;   // keep the same as .grandpa width in game.css
 let grandpaTrack = null;     // last server x, speed, and where he's drawn
 
+// Moving him with "left" made the browser redo the page layout every frame.
+// The separate CSS "translate" property moves him without that, and doesn't fight
+// the rise/wobble animations, which use "transform".
+const CAN_TRANSLATE = "translate" in grandpaEl.style;
+function placeGrandpa(x) {
+    const left = x - GRANDPA_WIDTH / 2;
+    if (CAN_TRANSLATE) {
+        grandpaEl.style.translate = left + "px 0";
+    } else {
+        grandpaEl.style.left = left + "px";
+    }
+}
+
 // Show him where the server says he is, or lower him back behind the table.
 // The animation frame moves him between snapshots (see renderGrandpa).
 function drawGrandpa(grandpa) {
@@ -560,7 +601,7 @@ function drawGrandpa(grandpa) {
 function noteGrandpaMotion(grandpa, now) {
     if (!grandpaTrack) {
         grandpaTrack = { x: grandpa.x, vx: 0, updated: now, errX: 0 };
-        grandpaEl.style.left = (grandpa.x - GRANDPA_WIDTH / 2) + "px";
+        placeGrandpa(grandpa.x);
         return;
     }
     const elapsed = Math.min(COAST_SECONDS, Math.max(0, (now - grandpaTrack.updated) / 1000));
@@ -1185,15 +1226,29 @@ function sampleMotion(id, t) {
 }
 
 function placeHamster(el, pose) {
+    // Moved with transform only. Setting left/top on every frame made the browser
+    // redo the whole page layout 60 times a second for every animal.
     const width = pose.width;
     const body = 50 + (width - 60) * 0.3;
-    el.style.left = (pose.x - width / 2) + "px";
-    el.style.width = width + "px";
-    el.style.height = body + "px";
-    el.style.top = (FLOOR_Y + 25 - body) + "px";
-    const lift = pose.height || 0;
-    el.style.transform = lift > 0.5 ? "translateY(" + (-lift) + "px)" : "";
-    el.classList.toggle("airborne", lift > 0.5);
+    const lift = pose.height > 0.5 ? pose.height : 0;
+    const left = pose.x - width / 2;
+    const top = FLOOR_Y + 25 - body - lift;
+    // Width and height do need a layout, but they only change when the animal grows.
+    if (el._w !== width) {
+        el._w = width;
+        el._h = body;
+        el.style.width = width + "px";
+        el.style.height = body + "px";
+    }
+    el.style.transform = "translate(" + left + "px, " + top + "px)";
+    el._left = left;
+    el._top = top;
+    el._placed = true;
+    const airborne = lift > 0;
+    if (el._airborne !== airborne) {
+        el._airborne = airborne;
+        el.classList.toggle("airborne", airborne);
+    }
 }
 
 let lastRender = performance.now();
@@ -1229,7 +1284,7 @@ function renderGrandpa(now, dt) {
     const elapsed = Math.min(COAST_SECONDS, Math.max(0, (now - grandpaTrack.updated) / 1000));
     grandpaTrack.errX = glide(grandpaTrack.errX, 0, dt, 16);
     const x = grandpaTrack.x + grandpaTrack.vx * elapsed + grandpaTrack.errX;
-    grandpaEl.style.left = (x - GRANDPA_WIDTH / 2) + "px";
+    placeGrandpa(x);
 }
 
 function animationLoop(now) {
@@ -1247,6 +1302,9 @@ requestAnimationFrame(animationLoop);
 const keys = { left: false, right: false };
 
 function sendInput() {
+    // While disconnected, Socket.IO would save every key change and send them all
+    // at once on reconnect. game_joined sends the keys held right then instead.
+    if (!socket.connected) return;
     inputSeq += 1;
     sentInputs.push({ seq: inputSeq, t: performance.now(), jump: false });
     if (sentInputs.length > 40) sentInputs.splice(0, sentInputs.length - 40);
@@ -1254,9 +1312,15 @@ function sendInput() {
 }
 
 function requestJump() {
+    if (!socket.connected) return;
     inputSeq += 1;
     sentInputs.push({ seq: inputSeq, t: performance.now(), jump: true });
+    if (sentInputs.length > 40) sentInputs.splice(0, sentInputs.length - 40);
     socket.emit("jump", { seq: inputSeq });
+}
+
+function useAbility() {
+    if (socket.connected) socket.emit("ability");
 }
 
 function setKey(direction, pressed) {
@@ -1275,7 +1339,7 @@ document.addEventListener("keydown", (e) => {
         e.preventDefault();
     }
     if (e.key === "x" || e.key === "X") {
-        if (!e.repeat) socket.emit("ability");
+        if (!e.repeat) useAbility();
     }
     if (e.key.startsWith("Arrow") || e.key === " ") e.preventDefault();   // don't scroll the page
 });
@@ -1320,7 +1384,7 @@ jumpBtn.addEventListener("pointerdown", (e) => {
 const abilityBtn = document.getElementById("ability-btn");
 abilityBtn.addEventListener("pointerdown", (e) => {
     e.preventDefault();
-    socket.emit("ability");
+    useAbility();
     abilityBtn.blur();   // so the next Space press doesn't also "click" the button
 });
 

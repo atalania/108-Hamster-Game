@@ -2,6 +2,7 @@ import os
 from flask import redirect, url_for
 from flask_admin import Admin, AdminIndexView
 from flask_admin.contrib.sqla import ModelView
+from flask_admin.form import SecureForm
 from flask_login import current_user
 from wtforms import PasswordField
 from wtforms.validators import Length, Optional
@@ -32,6 +33,10 @@ class UserAdminView(ModelView):
 
     def inaccessible_callback(self, name, **kwargs):
         return redirect(url_for("auth.login"))
+
+    # SecureForm adds a hidden CSRF token, so another website can't submit this
+    # form (for example, to create a new admin) while an admin is logged in.
+    form_base_class = SecureForm
 
     can_create = True
     can_edit = True

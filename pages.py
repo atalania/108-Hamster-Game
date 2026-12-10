@@ -7,7 +7,7 @@ from flask_login import login_required, current_user
 
 from extensions import db
 from models import User, Match, MatchPlayer, ANIMALS, HAMSTER_COLORS
-from sqlalchemy import func
+from sqlalchemy import case, func
 
 pages_bp = Blueprint("pages", __name__)
 
@@ -26,22 +26,24 @@ def lobby():
 @pages_bp.route("/profile")
 @login_required
 def profile():
-    # TODO (Teammate B): calculate the real stats from current_user.match_players
-    #   - games played       -> how many rows
-    #   - wins               -> rows where placement == 1
-    #   - total food caught  -> add up food_caught
-    #   - personal record    -> the highest best_round_score
-    rows = current_user.match_players
-    games_played = len(rows)
-    wins = sum(1 for r in rows if r.placement == 1)
-    food_caught = sum(r.food_caught or 0 for r in rows)
-    personal_record = max((r.best_round_score or 0 for r in rows), default=0)
+    # One SQL query adds everything up, instead of loading every match row into Python.
+    row = (
+        db.session.query(
+            func.count(MatchPlayer.id),
+            func.sum(case((MatchPlayer.placement == 1, 1), else_=0)),
+            func.sum(MatchPlayer.food_caught),
+            func.max(MatchPlayer.best_round_score),
+        )
+        .filter(MatchPlayer.user_id == current_user.id)
+        .one()
+    )
+    games_played, wins, food_caught, personal_record = row
 
     stats = {
-        "games_played": games_played,
-        "wins": wins,
-        "food_caught": food_caught,
-        "personal_record": personal_record,
+        "games_played": int(games_played or 0),
+        "wins": int(wins or 0),
+        "food_caught": int(food_caught or 0),
+        "personal_record": int(personal_record or 0),
     }
     return render_template("profile.html", stats=stats)
 
@@ -87,23 +89,27 @@ def api_leaderboard():
         else None
     )
 
-    # iron Stomach: fewest hits_taken (minimum 5 games played)
+    # iron Stomach: fewest hits per game (minimum 5 games played).
+    # An average, so playing more games doesn't count against you.
+    avg_hits = func.avg(MatchPlayer.hits_taken)
     iron_row = (
         db.session.query(
             User.username,
             func.sum(MatchPlayer.hits_taken).label("total_hits"),
+            avg_hits.label("avg_hits"),
             func.count(MatchPlayer.id).label("games"),
         )
         .join(MatchPlayer, MatchPlayer.user_id == User.id)
         .group_by(User.id, User.username)
         .having(func.count(MatchPlayer.id) >= 5)
-        .order_by(func.sum(MatchPlayer.hits_taken).asc())
+        .order_by(avg_hits.asc(), func.count(MatchPlayer.id).desc())
         .first()
     )
     iron_stomach = (
         {
             "username": iron_row.username,
             "hits_taken": int(iron_row.total_hits or 0),
+            "avg_hits": round(float(iron_row.avg_hits or 0), 2),
             "games_played": int(iron_row.games or 0),
         }
         if iron_row

@@ -11,7 +11,7 @@
 <div class="game-layout">
     <div class="hud">
         <span id="round-text">Round -</span>
-        <span id="timer-text">30</span>
+        <span id="timer-text"></span>
         <span class="hud-right">
             <span id="ability-hud" class="ability-hud" hidden>
                 <span id="ability-icon"></span>
@@ -33,7 +33,7 @@
             <!-- Layers, back to front: kitchen (background), grandpa, table (foreground),
                  then food and animals (added by game.js), then banners and the overlay -->
             <img id="grandpa" class="grandpa" src="{{ url_for('static', filename='assets/grandpa/grandpa_00.png') }}" alt="">
-            <img class="foreground" src="{{ url_for('static', filename='assets/kitchen-layers/foreground.png') }}" alt="">
+            <img class="foreground" src="{{ url_for('static', filename='assets/kitchen-layers/foreground.webp') }}" alt="">
             <div id="banner" class="banner"></div>
             <div id="overlay" class="overlay"></div>
             <audio id="bgm" src="{{ url_for('static', filename='assets/music/kitchen_theme.mp3') }}" loop></audio>

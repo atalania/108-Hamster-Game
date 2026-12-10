@@ -54,6 +54,24 @@ a {
     text-decoration: none;
 }
 
+/* Log out is a small form (POST), styled to look like the other nav links */
+.nav-form {
+    margin: 0;
+}
+
+.link-button {
+    border: none;
+    background: none;
+    padding: 0;
+    font: inherit;
+    color: var(--orange-dark);   /* same as the links next to it */
+    cursor: pointer;
+}
+
+.link-button:hover {
+    text-decoration: underline;
+}
+
 /* ----- Layout ----- */
 .container {
     max-width: 900px;
@@ -73,9 +91,11 @@ a {
     text-align: center;
 }
 
-.hero-emoji {
-    font-size: 3em;
-    line-height: 1.2;
+.hero-art {
+    display: block;
+    width: min(420px, 92%);
+    height: auto;
+    margin: 0 auto 8px;
 }
 
 .hidden {
@@ -83,6 +103,15 @@ a {
 }
 
 /* ----- Buttons and forms ----- */
+/* Phones show Copy / Paste / Select when a button is held. Stop that. */
+button,
+.button,
+input[type="submit"] {
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
+}
+
 .button,
 input[type="submit"],
 button.button {

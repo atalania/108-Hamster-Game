@@ -8,9 +8,17 @@
 # Need another column? Add it, then tell the group (and delete your local
 # instance/game.sqlite so the table gets re-created).
 
-from datetime import datetime
+from datetime import datetime, timezone
 from flask_login import UserMixin
 from extensions import db
+
+
+def utcnow():
+    """The current UTC time without a timezone attached, like the DateTime columns store.
+
+    (datetime.utcnow() does the same thing but is deprecated from Python 3.12 on.)
+    """
+    return datetime.now(timezone.utc).replace(tzinfo=None)
 
 # The hamster colors players can pick. name -> color used in the game
 HAMSTER_COLORS = {
@@ -36,7 +44,7 @@ class User(UserMixin, db.Model):
     is_admin = db.Column(db.Boolean, nullable=False, default=False)
     failed_logins = db.Column(db.Integer, nullable=False, default=0)
     locked_until = db.Column(db.DateTime, nullable=True)
-    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
 
 
     def __repr__(self):
@@ -64,8 +72,8 @@ class Match(db.Model):
 class MatchPlayer(db.Model):
     # One row for each player in each match
     id = db.Column(db.Integer, primary_key=True)
-    match_id = db.Column(db.Integer, db.ForeignKey("match.id"), nullable=False)
-    user_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=False)
+    match_id = db.Column(db.Integer, db.ForeignKey("match.id"), nullable=False, index=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=False, index=True)
     total_score = db.Column(db.Integer, nullable=False, default=0)
     food_caught = db.Column(db.Integer, nullable=False, default=0)
     hits_taken = db.Column(db.Integer, nullable=False, default=0)

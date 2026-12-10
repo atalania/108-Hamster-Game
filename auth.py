@@ -2,13 +2,13 @@
 # Sign-up, login, and logout.
 
 import re
-from datetime import datetime, timedelta
+from datetime import timedelta
 from flask import Blueprint, render_template, request, redirect, url_for, flash
 from flask_login import login_user, logout_user, login_required, current_user
 from sqlalchemy.exc import IntegrityError
 
 from extensions import db, bcrypt
-from models import User
+from models import User, utcnow
 
 auth_bp = Blueprint("auth", __name__)
 
@@ -74,7 +74,7 @@ def login():
         password = request.form.get("password", "")
 
         user = User.query.filter_by(username=username).first()
-        now = datetime.utcnow()
+        now = utcnow()
 
         if user and user.locked_until and user.locked_until > now:
             flash("Account temporarily locked due to too many failed attempts. Try again in 5 minutes.")
@@ -111,7 +111,8 @@ def login():
     return render_template("login.html")
 
 
-@auth_bp.route("/logout")
+# POST only: a plain link (or an image on another website) can't log you out.
+@auth_bp.route("/logout", methods=["POST"])
 @login_required
 def logout():
     logout_user()

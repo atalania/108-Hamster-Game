@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="static/assets/hero-family.png" alt="Grandpa hugging a hamster, a cat, and a dog" width="420">
+</p>
+
 # 🐹🐱🐶 Chow Down Showdown
 
 ## 1. What's the game?
@@ -58,7 +62,7 @@ Grandpa is sitting at the kitchen table, sneaking food scraps off the edge for t
 
 Do these steps in order. If any step fails, copy the error message and post it in the group chat.
 
-1. **Install Python** (3.11 or newer) from python.org. On Windows, **tick "Add Python to PATH"** during install. Check that it worked by typing `python --version` in a terminal (on a Mac, use `python3` everywhere).
+1. **Install Python** (3.10 or newer) from python.org. On Windows, **tick "Add Python to PATH"** during install. Check that it worked by typing `python --version` in a terminal (on a Mac, use `python3` everywhere).
 2. **Install Git** if you don't have it (git-scm.com). Check with `git --version`.
 3. **Clone the repo.** 
    ```
@@ -172,7 +176,7 @@ As long as everyone sticks to these names, all our parts will plug together at t
 |---|---|
 | `GET /signup` and `POST /signup` | Show the sign-up page / make a new account (form fields: `username`, `password`), then log them in and redirect to `/lobby` |
 | `GET /login` and `POST /login` | Show the login page / log in, then redirect to `/lobby` |
-| `GET /logout` | Log out and redirect to `/` (already done) |
+| `POST /logout` | Log out and redirect to `/` (a POST form in the nav bar, so other sites can't log you out) |
 | `/admin` | The Flask-Admin page (admins only) |
 
 **Teammate B's routes.** Pages are rendered with Jinja templates, and the `/api/...` routes return JSON for fetch:
