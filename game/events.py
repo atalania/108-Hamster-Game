@@ -116,8 +116,8 @@ def on_create_room(data=None):
         _leave_current_room()
         code = make_room_code()
         room = Room(code, current_user.id)
-        room.add_player(current_user)
-        room.players[current_user.id].socket_id = request.sid
+        hamster = room.add_player(current_user)
+        hamster.socket_id = request.sid
         _bind_socket(current_user.id)
         rooms[code] = room
         user_rooms[current_user.id] = code
@@ -134,11 +134,16 @@ def on_join_room(data):
             emit("lobby_error", {"message": "There's no room with that code."})
             return
         if current_user.id in room.players:
-            room.players[current_user.id].socket_id = request.sid
+            # The match is already going (or sitting on the results screen).
+            # Taking over socket_id here used to make this lobby tab's disconnect
+            # look like the player left the game.
+            if room.status != "lobby":
+                emit("game_starting", {"code": room.code})
+                return
+            room.holding_seats.discard(current_user.id)
+            room.mark_connected(current_user.id, request.sid)
             _bind_socket(current_user.id)
-            if room.status == "lobby":
-                room.holding_seats.discard(current_user.id)
-                room.mark_connected(current_user.id, request.sid)
+            user_rooms[current_user.id] = code
             sio_join_room(code)
             emit("room_update", room.lobby_dict())
             return
@@ -149,8 +154,11 @@ def on_join_room(data):
             emit("lobby_error", {"message": "That room is full."})
             return
         _leave_current_room()
-        room.add_player(current_user)
-        room.players[current_user.id].socket_id = request.sid
+        hamster = room.add_player(current_user)
+        if hamster is None:
+            emit("lobby_error", {"message": "That room is full."})
+            return
+        hamster.socket_id = request.sid
         _bind_socket(current_user.id)
         user_rooms[current_user.id] = code
         sio_join_room(code)
@@ -412,7 +420,14 @@ def game_loop(app, code):
         now = time.time()
         dt = now - last
         last = now
+        # A stalled tick used to fling every animal and snack across the kitchen.
+        # Drop the extra time; the round clock still follows the real clock.
+        if dt < 0:
+            dt = 0.0
+        elif dt > 0.1:
+            dt = 0.1
 
+        round_standings = None
         with rooms_lock:
             room = rooms.get(code)
             if room is None:
@@ -420,7 +435,9 @@ def game_loop(app, code):
             event = room.update(now, dt)
             state = room.state_dict(now)
             departed = list(room.departed)
-            if event == "game_over":
+            if event == "round_over":
+                round_standings = room.standings()
+            elif event == "game_over":
                 standings = room.standings()
                 result = room.match_result()
                 host_id = room.host_id
@@ -435,7 +452,7 @@ def game_loop(app, code):
             socketio.emit("player_left", {"usernames": departed}, to=code)
 
         if event == "round_over":
-            socketio.emit("round_over", {"standings": room.standings()}, to=code)
+            socketio.emit("round_over", {"standings": round_standings}, to=code)
         elif event == "abandoned":
             return
         elif event == "game_over":

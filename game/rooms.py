@@ -219,7 +219,7 @@ class Hamster:
         self.ability_ready_at = 0
         self.move_lock_until = 0
         self.pouch_open_until = 0
-        self.stored = []               # item types sitting in an open cheek pouch
+        self.stored = []               # (item type, points) sitting in an open cheek pouch
         self.protected_score = 0       # pouch points already banked; faint can't take these
         self.dash_until = 0
         self.dash_dir = 1
@@ -382,13 +382,19 @@ class Hamster:
         if item_type == "chicken":
             self.boost_until = now + BOOST_SECONDS
 
-    def try_store(self, item_type, now):
-        """Cheek Pouch: hold a good item instead of scoring it. Returns True if it was stored."""
+    def try_store(self, item_type, now, points=None):
+        """Cheek Pouch: hold a good item instead of scoring it. Returns True if it was stored.
+
+        Points are locked in now. Banking later only adds the bonus, so a frenzy
+        that starts afterwards can't double a snack that was already caught.
+        """
         if self.animal != "hamster" or not self.pouch_is_open(now):
             return False
         if len(self.stored) >= POUCH_MAX_STORED:
             return False
-        self.stored.append(item_type)
+        if points is None:
+            points = ITEM_TYPES[item_type]["points"]
+        self.stored.append((item_type, points))
         self.last_catch_at = now
         self.food_caught += 1
         self.width = min(MAX_WIDTH, self.width + GROW_PER_CATCH)
@@ -396,14 +402,14 @@ class Hamster:
             self.boost_until = now + BOOST_SECONDS
         return True
 
-    def bank_pouch(self, point_multiplier=1):
+    def bank_pouch(self):
         """Turn stored snacks into points. Returns (count, points) or (0, 0)."""
         if not self.stored:
             self.pouch_open_until = 0
             return 0, 0
         points = 0
-        for item_type in self.stored:
-            points += (ITEM_TYPES[item_type]["points"] + POUCH_BONUS_POINTS) * point_multiplier
+        for _item_type, caught_points in self.stored:
+            points += caught_points + POUCH_BONUS_POINTS
         count = len(self.stored)
         self.stored = []
         self.pouch_open_until = 0
@@ -423,6 +429,10 @@ class Hamster:
             unprotected = max(0, self.round_score - self.protected_score)
             self.round_score -= min(FAINT_PENALTY, unprotected)
             self.hearts = START_HEARTS
+            # A faint ends a pounce and a bounce-slide. Leave the held keys
+            # alone so the player keeps walking once they get back up.
+            self.cancel_dash()
+            self.bounce_vx = 0
 
     def use_ability(self, now, room):
         """Try to use this animal's ability. Returns True if it actually fired."""
@@ -608,11 +618,24 @@ class Room:
         return self.human_count() >= self.settings["max_players"]
 
     def add_player(self, user):
+        """Add a human, dropping one bot if that's the only open spot.
+
+        Returns the hamster, or None when the room is already full of humans.
+        """
         # Animal and color are chosen in the lobby, not copied from the profile.
-        if len(self.players) >= self.settings["max_players"]:
+        existing = self.players.get(user.id)
+        if existing is not None:
+            return existing
+        # A bot can give up its spot. Never kick one if the humans already fill
+        # the room, and never add a human past max_players.
+        while len(self.players) >= self.settings["max_players"]:
+            if self.human_count() >= self.settings["max_players"]:
+                return None
             if not self._remove_one_bot():
-                return
-        self.players[user.id] = Hamster(user.id, user.username)
+                return None
+        hamster = Hamster(user.id, user.username)
+        self.players[user.id] = hamster
+        return hamster
 
     def set_character(self, user_id, animal, color, confirm):
         """Update a lobby pick. Confirming locks that animal+color so nobody else can take it.
@@ -940,7 +963,7 @@ class Room:
                         "fainted": catcher.is_fainted(now),
                         "lost": score_before - catcher.round_score,
                     })
-                elif catcher.try_store(item.type, now):
+                elif catcher.try_store(item.type, now, self._points_for(item.type)):
                     self.events.append({
                         "type": "store", "id": catcher.user_id, "x": round(catcher.x, 1),
                         "item": item.type, "stored": len(catcher.stored),
@@ -1145,8 +1168,7 @@ class Room:
                 continue
             if not force and not hamster.stored and open_until == 0:
                 continue
-            count, points = hamster.bank_pouch(
-                FRENZY_POINT_MULT if self.frenzy else 1)
+            count, points = hamster.bank_pouch()
             if count:
                 self.events.append({
                     "type": "pouch_bank", "id": hamster.user_id, "x": round(hamster.x, 1),
@@ -1524,19 +1546,31 @@ class Room:
         }
 
     def standings(self):
-        ranked = sorted(self.players.values(), key=lambda h: h.total_score, reverse=True)
-        return [{
-            "user_id": h.user_id,
-            "username": h.username,
-            "animal": h.animal,
-            "color": h.color,
-            "total_score": h.total_score,
-            "food_caught": h.food_caught,
-            "hits_taken": h.hits_taken,
-            "best_round_score": h.best_round_score,
-            "placement": place,
-            "is_bot": h.is_bot,
-        } for place, h in enumerate(ranked, start=1)]
+        # Same total score is a shared place. The tie-break only decides who is
+        # listed first (better single round, then more snacks, then fewer hits).
+        ranked = sorted(self.players.values(), key=lambda h: (
+            -h.total_score, -h.best_round_score, -h.food_caught, h.hits_taken, h.username,
+        ))
+        rows = []
+        place = 0
+        last_score = None
+        for index, h in enumerate(ranked, start=1):
+            if h.total_score != last_score:
+                place = index
+                last_score = h.total_score
+            rows.append({
+                "user_id": h.user_id,
+                "username": h.username,
+                "animal": h.animal,
+                "color": h.color,
+                "total_score": h.total_score,
+                "food_caught": h.food_caught,
+                "hits_taken": h.hits_taken,
+                "best_round_score": h.best_round_score,
+                "placement": place,
+                "is_bot": h.is_bot,
+            })
+        return rows
 
     def match_result(self):
         # The exact format Teammate B's save_match_result expects (README 7c).

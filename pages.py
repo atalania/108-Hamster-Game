@@ -146,7 +146,12 @@ def save_match_result(result):
     #
     # You can test this before the game is done by calling it with made-up data!
     #print("save_match_result isn't built yet. It received:", result)
-    players_data = result.get("players", [])
+    players_data = [
+        p for p in result.get("players", [])
+        if isinstance(p.get("user_id"), int) and p["user_id"] > 0
+    ]
+    if not players_data:
+        return
     winner = next((p for p in players_data if p.get("placement") == 1), None)
     winner_id = winner.get("user_id") if winner else None
 
@@ -170,5 +175,9 @@ def save_match_result(result):
         )
         match.players.append(mp)
 
-    db.session.add(match)
-    db.session.commit()
+    try:
+        db.session.add(match)
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        raise

@@ -5,6 +5,7 @@ import re
 from datetime import datetime, timedelta
 from flask import Blueprint, render_template, request, redirect, url_for, flash
 from flask_login import login_user, logout_user, login_required, current_user
+from sqlalchemy.exc import IntegrityError
 
 from extensions import db, bcrypt
 from models import User
@@ -33,6 +34,11 @@ def signup():
             flash("Password must be at least 8 characters long.")
             return render_template("signup.html")
 
+        # bcrypt only uses the first 72 bytes, and newer versions raise instead of truncating.
+        if len(password.encode("utf-8")) > 72:
+            flash("Password must be 72 characters or fewer.")
+            return render_template("signup.html")
+
         if User.query.filter_by(username=username).first() is not None:
             flash("That username is taken.")
             return render_template("signup.html")
@@ -45,7 +51,12 @@ def signup():
             animal="hamster",
         )
         db.session.add(user)
-        db.session.commit()
+        try:
+            db.session.commit()
+        except IntegrityError:
+            db.session.rollback()
+            flash("That username is taken.")
+            return render_template("signup.html")
 
         login_user(user)
         return redirect(url_for("pages.lobby"))
@@ -69,7 +80,12 @@ def login():
             flash("Account temporarily locked due to too many failed attempts. Try again in 5 minutes.")
             return render_template("login.html")
 
-        if user is None or not bcrypt.check_password_hash(user.password_hash, password):
+        try:
+            password_ok = user is not None and bcrypt.check_password_hash(user.password_hash, password)
+        except ValueError:
+            password_ok = False
+
+        if user is None or not password_ok:
             if user is not None:
                 if user.locked_until and user.locked_until <= now:
                     user.failed_logins = 0

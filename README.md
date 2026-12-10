@@ -383,11 +383,11 @@ Tick things off as you go so we can keep track.
 
 ## 11. The demo plan
 
-1. **Intro + pitch** (Briana, or whoever has the slides): what the game is, and which course topics we used.
-2. **Sign up and log in live** (Marcella): explain password hashing and salting, plus any bonus security.
-3. **Lobby** (Sara): create a room, have the others join, change settings.
+1. **Intro + pitch**: what the game is, and which course topics we used.
+2. **Sign up and log in live**: explain password hashing and salting, plus any bonus security.
+3. **Lobby**: create a room, have the others join, change settings.
 4. **Play a match live** (everyone plays): explain how WebSockets keep everyone in sync.
-5. **Profile, leaderboard, and admin page** (Sara and Marcella): show that the results were saved.
+5. **Profile, leaderboard, and admin page**: show that the results were saved.
 
 **Before the demo:** Open the live site about 10 minutes early. Render's free hosting "falls asleep" when nobody uses it, so it needs a minute to wake up.
 

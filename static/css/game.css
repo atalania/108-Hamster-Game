@@ -155,7 +155,6 @@
     font-size: 32px;
     line-height: 40px;
     text-align: center;
-    transition: transform 0.05s linear;
     z-index: 4;
 }
 
@@ -231,6 +230,8 @@
 }
 
 .hamster-sprite {
+    --face: 1;
+    transform: scaleX(var(--face));
     transition: transform 0.12s ease-out;
 }
 
@@ -240,10 +241,10 @@
 }
 
 @keyframes chomp {
-    0%   { transform: scale(1, 1); }
-    30%  { transform: scale(1.25, 0.8); }
-    60%  { transform: scale(0.9, 1.15); }
-    100% { transform: scale(1, 1); }
+    0%   { transform: scaleX(var(--face)) scale(1, 1); }
+    30%  { transform: scaleX(var(--face)) scale(1.25, 0.8); }
+    60%  { transform: scaleX(var(--face)) scale(0.9, 1.15); }
+    100% { transform: scaleX(var(--face)) scale(1, 1); }
 }
 
 /* Your own score popups get a gold glow */
@@ -267,7 +268,6 @@
     height: 116px;
     display: none;
     z-index: 2;
-    transition: left 0.05s linear;
     transform-origin: 50% 90%;
 }
 
@@ -324,7 +324,7 @@
 
 /* Cheek pouch is open: a little puff, plus a badge for how many snacks are stored */
 .hamster.pouch-open .hamster-sprite {
-    transform: scale(1.08, 1.16);
+    transform: scaleX(var(--face)) scale(1.08, 1.16);
     transform-origin: 50% 75%;
 }
 

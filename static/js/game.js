@@ -118,6 +118,7 @@ function drawHamsters(hamsters) {
         if (img.getAttribute("src") !== src) {
             img.setAttribute("src", src);   // only change it when the pose actually changes
         }
+        img.style.setProperty("--face", h.facing < 0 ? "-1" : "1");
 
         if (!el.parentNode) world.appendChild(el);
         const away = h.connected === false;
@@ -740,9 +741,20 @@ function shake() {
 }
 
 // ---------- Podium ending ----------
+function joinedNames(players) {
+    const names = players.map(escapeName);
+    if (names.length <= 1) return names[0] || "";
+    if (names.length === 2) return names[0] + " and " + names[1];
+    return names.slice(0, -1).join(", ") + ", and " + names[names.length - 1];
+}
+
 function podiumHtml(standings) {
-    const winner = standings[0];
-    let html = '<div class="podium-title">🏆 ' + escapeName(winner) + " wins!</div>";
+    if (!standings.length) return "";
+    const winners = standings.filter((p) => p.placement === 1);
+    const title = winners.length > 1
+        ? joinedNames(winners) + " tie!"
+        : escapeName(winners[0] || standings[0]) + " wins!";
+    let html = '<div class="podium-title">🏆 ' + title + "</div>";
 
     // 2nd on the left, 1st in the middle, 3rd on the right
     html += '<div class="podium">';
@@ -1279,12 +1291,23 @@ window.addEventListener("blur", () => {
     setKey("right", false);
 });
 
-// Touch buttons for phones
+// Touch buttons for phones. Capture the pointer so a finger that slides off
+// the button still sends the release. Without that, the animal keeps running.
 [["left-btn", "left"], ["right-btn", "right"]].forEach(([id, direction]) => {
     const btn = document.getElementById(id);
-    btn.addEventListener("pointerdown", () => setKey(direction, true));
-    btn.addEventListener("pointerup", () => setKey(direction, false));
-    btn.addEventListener("pointerleave", () => setKey(direction, false));
+    btn.addEventListener("pointerdown", (event) => {
+        event.preventDefault();
+        try { btn.setPointerCapture(event.pointerId); } catch (error) { /* already gone */ }
+        setKey(direction, true);
+    });
+    const release = (event) => {
+        try {
+            if (btn.hasPointerCapture(event.pointerId)) btn.releasePointerCapture(event.pointerId);
+        } catch (error) { /* already released */ }
+        setKey(direction, false);
+    };
+    btn.addEventListener("pointerup", release);
+    btn.addEventListener("pointercancel", release);
 });
 
 const jumpBtn = document.getElementById("jump-btn");

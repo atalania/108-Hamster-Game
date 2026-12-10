@@ -271,31 +271,46 @@ function spriteSrc(animal, color) {
     return "/static/assets/" + animal + "/" + animal + "_" + color + "_idle.png";
 }
 
+function setIfIdle(id, value) {
+    const el = document.getElementById(id);
+    // A room update arrives when someone else locks a character. Don't wipe
+    // a number the host is still typing.
+    if (document.activeElement === el) return;
+    el.value = value;
+}
+
 function fillTimeSettings(settings) {
     fillingTimeSettings = true;
-    document.getElementById("rounds").value = settings.rounds ?? 3;
-    document.getElementById("max-players").value = settings.max_players ?? 4;
-    document.getElementById("round-seconds").value = settings.round_seconds;
-    document.getElementById("countdown-seconds").value = settings.countdown_seconds;
-    document.getElementById("break-seconds").value = settings.break_seconds;
-    document.getElementById("faint-seconds").value = settings.faint_seconds;
-    document.getElementById("bots").value = settings.bots || 0;
-    document.getElementById("bot-difficulty").value = settings.bot_difficulty || "normal";
+    setIfIdle("rounds", settings.rounds ?? 3);
+    setIfIdle("max-players", settings.max_players ?? 4);
+    setIfIdle("round-seconds", settings.round_seconds);
+    setIfIdle("countdown-seconds", settings.countdown_seconds);
+    setIfIdle("break-seconds", settings.break_seconds);
+    setIfIdle("faint-seconds", settings.faint_seconds);
+    setIfIdle("bots", settings.bots || 0);
+    setIfIdle("bot-difficulty", settings.bot_difficulty || "normal");
     fillingTimeSettings = false;
+}
+
+function readClamped(id, low, high, fallback) {
+    const el = document.getElementById(id);
+    let value = Number(el.value);
+    if (!Number.isFinite(value)) value = fallback;
+    value = Math.min(high, Math.max(low, Math.round(value)));
+    el.value = value;
+    return value;
 }
 
 function sendTimeSettings() {
     if (fillingTimeSettings || !currentSettings) return;
-    const rounds = Math.min(5, Math.max(1, Number(document.getElementById("rounds").value) || 3));
-    const maxPlayers = Math.min(4, Math.max(2, Number(document.getElementById("max-players").value) || 4));
     socket.emit("update_settings", {
-        rounds: Number(document.getElementById("rounds").value),
-        max_players: Number(document.getElementById("max-players").value),
-        round_seconds: Number(document.getElementById("round-seconds").value),
-        countdown_seconds: Number(document.getElementById("countdown-seconds").value),
-        break_seconds: Number(document.getElementById("break-seconds").value),
-        faint_seconds: Number(document.getElementById("faint-seconds").value),
-        bots: Number(document.getElementById("bots").value),
+        rounds: readClamped("rounds", 1, 5, 3),
+        max_players: readClamped("max-players", 2, 4, 4),
+        round_seconds: readClamped("round-seconds", 10, 120, 15),
+        countdown_seconds: readClamped("countdown-seconds", 1, 20, 3),
+        break_seconds: readClamped("break-seconds", 0, 30, 3),
+        faint_seconds: readClamped("faint-seconds", 1, 15, 3),
+        bots: readClamped("bots", 0, 3, 0),
         bot_difficulty: document.getElementById("bot-difficulty").value,
     });
 }
