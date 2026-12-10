@@ -13,6 +13,7 @@ import threading
 from datetime import datetime
 
 from models import ANIMALS, HAMSTER_COLORS
+from game.intensity import TIERS, DEBUFFS, FULL_BELLIES_SPEED, get_tier, roll_debuff
 
 # ---------- Tuning ----------
 WORLD_WIDTH = 800          # the game world is 800 x 500 "units"; the browser scales it
@@ -219,6 +220,7 @@ class Hamster:
         self.facing = 1
         # Abilities start ready, and nothing carries over from the last round.
         self.ability_ready_at = 0
+        self.debuff = None             # added for round-based intensity
         self.move_lock_until = 0
         self.pouch_open_until = 0
         self.stored = []               # item types sitting in an open cheek pouch
@@ -302,6 +304,9 @@ class Hamster:
         # Cheek pouch: each stored snack weighs the hamster down, but only while it's open.
         if self.pouch_is_open(now) and self.stored:
             speed *= max(0.1, 1 - POUCH_SPEED_PENALTY * len(self.stored))
+        #Added as one of the debuffs for round-based intensity    
+        if self.debuff == "full_bellies":
+            speed *= FULL_BELLIES_SPEED
         return speed
 
     def pounce_distance(self):
@@ -433,6 +438,9 @@ class Hamster:
         if self.is_fainted(now) or not self.connected or not self.animal:
             return False
         if now < self.ability_ready_at:
+            return False
+        #Another debuff for round-based intensity
+        if self.debuff == "sticky_paws":
             return False
         if self.animal == "hamster":
             return self._use_pouch(now, room)
@@ -595,6 +603,9 @@ class Room:
 
         # Frenzy is only the second half of the final round
         self.frenzy = False
+        # Round intensity (game/intensity.py), picked at the start of each round
+        self.tier = "base"
+        self.debuff = None
 
     # ---------- Lobby ----------
     def human_count(self):
@@ -766,6 +777,9 @@ class Room:
         self.chicken_drop_at = 0
         self.chicken_dropped = False
         self.frenzy = False
+        #Added for round-based intensity
+        self.tier = "base"         
+        self.debuff = None 
         self.holding_seats = set()
         for hamster in self.players.values():
             hamster.total_score = 0
@@ -776,6 +790,7 @@ class Room:
             hamster.last_hit_at = -10
             hamster.moving_left = False
             hamster.moving_right = False
+            hamster.debuff = None 
             hamster.reset_for_round(0, 1)
 
     def _reset_hamsters(self):
@@ -840,6 +855,7 @@ class Room:
                 self.items = []
                 self.next_spawn_at = now + 0.5
                 self._plan_grandpa(now)
+                self._start_round_intensity()
 
         elif self.status == "playing":
             self._bank_pouches(now)
@@ -859,6 +875,7 @@ class Room:
                 self.items = []
                 self.grandpa_x = None
                 self.frenzy = False
+                self._clear_round_intensity()
                 for h in self.players.values():
                     h.total_score += h.round_score
                     h.best_round_score = max(h.best_round_score, h.round_score)
@@ -884,13 +901,19 @@ class Room:
             return
         # The round gets harder as time goes on: faster items, more often
         progress = min(1.0, (now - self.round_started_at) / self.settings["round_seconds"])
+        #Added for round intensity along with the def of weights being changed
+        tier = TIERS[self.tier]
         names = list(ITEM_TYPES)
-        weights = [ITEM_TYPES[n]["weight"] for n in names]
+        # Build the weights fresh every spawn, so ITEM_TYPES itself never changes
+        weights = [ITEM_TYPES[n]["weight"] * (tier["bad"] if ITEM_TYPES[n]["bad"] else 1) for n in names]
         item_type = random.choices(names, weights=weights)[0]
         x = random.uniform(ITEM_SIZE, WORLD_WIDTH - ITEM_SIZE)
         # (Food now falls from the table edge, a shorter drop, so it moves a bit slower)
         speed = random.uniform(130, 180) + 130 * progress
         gap = (0.7 - 0.4 * progress) / max(1, len(self.players) ** 0.5)
+        #Added for round based intensity
+        speed *= tier["speed"]
+        gap *= tier["gap"]
         if self.frenzy:
             speed *= FRENZY_SPEED_MULT
             gap *= FRENZY_SPAWN_MULT
@@ -1057,6 +1080,21 @@ class Room:
             self.chicken_dropped = True
             self.events.append({"type": "chicken_dropped"})
 
+    # ---------- Round intensity  ----------
+    def _start_round_intensity(self):
+        self.tier = get_tier(self.round_number, self.settings["rounds"])
+        self.debuff = roll_debuff(self.tier)
+        for h in self.players.values():
+            h.debuff = self.debuff
+        if self.tier != "base":
+            self.events.append({"type": "intensity", "tier": self.tier, "debuff": self.debuff})
+
+    def _clear_round_intensity(self):
+        self.tier = "base"
+        self.debuff = None
+        for h in self.players.values():
+            h.debuff = None
+
     # ---------- Frenzy ----------
     def _points_for(self, item_type):
         points = ITEM_TYPES[item_type]["points"]
@@ -1071,7 +1109,7 @@ class Room:
         length = self.settings["round_seconds"]
         if length <= 0:
             return
-        if (now - self.round_started_at) / length < FRENZY_AT:
+        if (now - self.round_started_at) / length < TIERS[self.tier]["frenzy_at"]:
             return
         self.frenzy = True
         for item in self.items:
@@ -1496,6 +1534,8 @@ class Room:
             "items": [i.to_dict() for i in self.items],
             "grandpa": None if self.grandpa_x is None else {"x": round(self.grandpa_x, 1)},
             "frenzy": self.frenzy,
+            "tier": self.tier,
+            "debuff": None if self.debuff is None else {"id": self.debuff, **DEBUFFS[self.debuff]},
             "events": self.events,
         }
 

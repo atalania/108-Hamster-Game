@@ -48,7 +48,7 @@ Grandpa is sitting at the kitchen table, sneaking food scraps off the edge for t
 | **Arielle Talania** | Primary game mechanics + art | the project skeleton, the playable game (rules, art, sound, lobby events), and connecting everyone's parts at the end |
 | **Teammate A** | Accounts, security, hosting | Sign-up, login, logout, the User model, the admin page, getting the site live |
 | **Teammate B** | Pages, lobby, stats | All the regular pages, the lobby, profile, leaderboard, saving match results |
-| **Teammate C** | Extras | TBD since one of the teammates are missing in action, so currently just all around help with whatever needs to be done if everyone else is overloaded |
+| **Teammate C** | Adding difficulty of rounds settings along with being able to change settings of rounds |
 
 **Rule of thumb:** Everyone else can also contribute to the game mechanics themselves, it's not just me (Arielle) who can, so feel free to work on that as well when you're done with your parts. 
 
