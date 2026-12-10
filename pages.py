@@ -7,6 +7,7 @@ from flask_login import login_required, current_user
 
 from extensions import db
 from models import User, Match, MatchPlayer, ANIMALS, HAMSTER_COLORS
+from sqlalchemy import func
 
 pages_bp = Blueprint("pages", __name__)
 
@@ -30,11 +31,17 @@ def profile():
     #   - wins               -> rows where placement == 1
     #   - total food caught  -> add up food_caught
     #   - personal record    -> the highest best_round_score
+    rows = current_user.match_players
+    games_played = len(rows)
+    wins = sum(1 for r in rows if r.placement == 1)
+    food_caught = sum(r.food_caught or 0 for r in rows)
+    personal_record = max((r.best_round_score or 0 for r in rows), default=0)
+
     stats = {
-        "games_played": 0,
-        "wins": 0,
-        "food_caught": 0,
-        "personal_record": 0,
+        "games_played": games_played,
+        "wins": wins,
+        "food_caught": food_caught,
+        "personal_record": personal_record,
     }
     return render_template("profile.html", stats=stats)
 
@@ -46,11 +53,72 @@ def leaderboard():
 
 @pages_bp.route("/api/leaderboard", methods=["GET"])
 def api_leaderboard():
-    # TODO (Teammate B): return the top players as JSON, e.g.
-    #   {"top_scores": [{"username": "alice", "score": 87}, ...],
-    #    "chubbiest": {...}, "iron_stomach": {...}}
-    # Look up: SQLAlchemy order_by(...desc()), limit(...), func.max, func.count
-    return jsonify({"top_scores": []})
+    # top players by highest personal record (best_round_score)
+    top_rows = (
+        db.session.query(
+            User.username,
+            func.max(MatchPlayer.best_round_score).label("best_score"),
+        )
+        .join(MatchPlayer, MatchPlayer.user_id == User.id)
+        .group_by(User.id, User.username)
+        .order_by(func.max(MatchPlayer.best_round_score).desc())
+        .limit(10)
+        .all()
+    )
+    top_scores = [
+        {"username": r.username, "score": int(r.best_score or 0)}
+        for r in top_rows
+    ]
+
+    # biggest Appetite: most food_caught in a single match
+    appetite_row = (
+        db.session.query(
+            User.username,
+            func.max(MatchPlayer.food_caught).label("max_food"),
+        )
+        .join(MatchPlayer, MatchPlayer.user_id == User.id)
+        .group_by(User.id, User.username)
+        .order_by(func.max(MatchPlayer.food_caught).desc())
+        .first()
+    )
+    biggest_appetite = (
+        {"username": appetite_row.username, "food_caught": int(appetite_row.max_food or 0)}
+        if appetite_row
+        else None
+    )
+
+    # iron Stomach: fewest hits_taken (minimum 5 games played)
+    iron_row = (
+        db.session.query(
+            User.username,
+            func.sum(MatchPlayer.hits_taken).label("total_hits"),
+            func.count(MatchPlayer.id).label("games"),
+        )
+        .join(MatchPlayer, MatchPlayer.user_id == User.id)
+        .group_by(User.id, User.username)
+        .having(func.count(MatchPlayer.id) >= 5)
+        .order_by(func.sum(MatchPlayer.hits_taken).asc())
+        .first()
+    )
+    iron_stomach = (
+        {
+            "username": iron_row.username,
+            "hits_taken": int(iron_row.total_hits or 0),
+            "games_played": int(iron_row.games or 0),
+        }
+        if iron_row
+        else None
+    )
+
+    top_score_holder = top_scores[0] if top_scores else None
+
+    return jsonify({
+        "top_scores": top_scores,
+        "top_score": top_score_holder,
+        "biggest_appetite": biggest_appetite,
+        "chubbiest": biggest_appetite,
+        "iron_stomach": iron_stomach,
+    })
 
 
 def save_match_result(result):
@@ -77,4 +145,30 @@ def save_match_result(result):
     # 3. db.session.add(match) and db.session.commit()
     #
     # You can test this before the game is done by calling it with made-up data!
-    print("save_match_result isn't built yet. It received:", result)
+    #print("save_match_result isn't built yet. It received:", result)
+    players_data = result.get("players", [])
+    winner = next((p for p in players_data if p.get("placement") == 1), None)
+    winner_id = winner.get("user_id") if winner else None
+
+    match = Match(
+        room_code=result["room_code"],
+        rounds=result["rounds"],
+        max_players=result["max_players"],
+        started_at=result["started_at"],
+        ended_at=result["ended_at"],
+        winner_id=winner_id,
+    )
+
+    for p in players_data:
+        mp = MatchPlayer(
+            user_id=p["user_id"],
+            total_score=p.get("total_score", 0),
+            food_caught=p.get("food_caught", 0),
+            hits_taken=p.get("hits_taken", 0),
+            best_round_score=p.get("best_round_score", 0),
+            placement=p["placement"],
+        )
+        match.players.append(mp)
+
+    db.session.add(match)
+    db.session.commit()

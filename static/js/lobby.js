@@ -18,6 +18,8 @@ const noRoomSection = document.getElementById("no-room");
 const inRoomSection = document.getElementById("in-room");
 const codeInput = document.getElementById("code-input");
 const errorText = document.getElementById("lobby-error");
+const roundsInput = document.getElementById("rounds");
+const maxPlayersInput = document.getElementById("max-players");
 
 // ----- Sending -----
 document.getElementById("create-btn").addEventListener("click", () => {
@@ -108,7 +110,7 @@ socket.on("room_update", (room) => {
     if (amHost) fillTimeSettings(room.settings);
 });
 
-["round-seconds", "countdown-seconds", "break-seconds", "faint-seconds", "bots", "bot-difficulty"].forEach((id) => {
+["rounds", "max-players", "round-seconds", "countdown-seconds", "break-seconds", "faint-seconds", "bots", "bot-difficulty"].forEach((id) => {
     document.getElementById(id).addEventListener("change", sendTimeSettings);
 });
 
@@ -262,6 +264,8 @@ function spriteSrc(animal, color) {
 
 function fillTimeSettings(settings) {
     fillingTimeSettings = true;
+    document.getElementById("rounds").value = settings.rounds ?? 3;
+    document.getElementById("max-players").value = settings.max_players ?? 4;
     document.getElementById("round-seconds").value = settings.round_seconds;
     document.getElementById("countdown-seconds").value = settings.countdown_seconds;
     document.getElementById("break-seconds").value = settings.break_seconds;
@@ -273,9 +277,11 @@ function fillTimeSettings(settings) {
 
 function sendTimeSettings() {
     if (fillingTimeSettings || !currentSettings) return;
+    const rounds = Math.min(5, Math.max(1, Number(document.getElementById("rounds").value) || 3));
+    const maxPlayers = Math.min(4, Math.max(2, Number(document.getElementById("max-players").value) || 4));
     socket.emit("update_settings", {
-        rounds: currentSettings.rounds,
-        max_players: currentSettings.max_players,
+        rounds: Number(document.getElementById("rounds").value),
+        max_players: Number(document.getElementById("max-players").value),
         round_seconds: Number(document.getElementById("round-seconds").value),
         countdown_seconds: Number(document.getElementById("countdown-seconds").value),
         break_seconds: Number(document.getElementById("break-seconds").value),

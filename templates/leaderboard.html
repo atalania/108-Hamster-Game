@@ -6,11 +6,75 @@
 {% block content %}
 <section class="card">
     <h1>🏆 Leaderboard</h1>
+
+    <div class="stat-grid" id="fun-titles" style="margin: 1rem 0 1.5rem;">
+        <div class="stat">
+            <div class="stat-value" id="title-top-score">—</div>
+            <div class="stat-label">🏆 Top Score</div>
+        </div>
+        <div class="stat">
+            <div class="stat-value" id="title-biggest-appetite">—</div>
+            <div class="stat-label">🍔 Biggest Appetite</div>
+        </div>
+        <div class="stat">
+            <div class="stat-value" id="title-iron-stomach">—</div>
+            <div class="stat-label">🛡️ Iron Stomach</div>
+        </div>
+    </div>
+
+    <h2>Top Scores</h2>
     <ol id="top-scores">
-        <li>No scores yet. Go play!</li>
+        <li>Loading scores...</li>
     </ol>
-    <!-- TODO (Teammate B):
-         - fetch("/api/leaderboard") and fill in this list
-         - add the fun titles: 🏆 Top Score, 🍔 Biggest Appetite, 🛡️ Iron Stomach -->
 </section>
+
+<script>
+async function loadLeaderboard() {
+    const listEl = document.getElementById("top-scores");
+    const topScoreEl = document.getElementById("title-top-score");
+    const appetiteEl = document.getElementById("title-biggest-appetite");
+    const ironEl = document.getElementById("title-iron-stomach");
+
+    try {
+        const res = await fetch("/api/leaderboard");
+        const data = await res.json();
+
+        // populate fun titles
+        if (data.top_score) {
+            topScoreEl.textContent = `${data.top_score.username} (${data.top_score.score} pts)`;
+        } else {
+            topScoreEl.textContent = "None yet";
+        }
+
+        if (data.biggest_appetite) {
+            appetiteEl.textContent = `${data.biggest_appetite.username} (${data.biggest_appetite.food_caught} snacks)`;
+        } else {
+            appetiteEl.textContent = "None yet";
+        }
+
+        if (data.iron_stomach) {
+            ironEl.textContent = `${data.iron_stomach.username} (${data.iron_stomach.hits_taken} hits)`;
+        } else {
+            ironEl.textContent = "Needs 5+ games";
+        }
+
+        // populate top scores list
+        listEl.innerHTML = "";
+        if (!data.top_scores || data.top_scores.length === 0) {
+            listEl.innerHTML = "<li>No scores yet. Go play!</li>";
+            return;
+        }
+
+        data.top_scores.forEach((entry) => {
+            const li = document.createElement("li");
+            li.textContent = `${entry.username} — ${entry.score} pts`;
+            listEl.appendChild(li);
+        });
+    } catch (err) {
+        listEl.innerHTML = "<li>Could not load leaderboard.</li>";
+    }
+}
+
+loadLeaderboard();
+</script>
 {% endblock %}
