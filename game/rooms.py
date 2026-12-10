@@ -10,9 +10,8 @@
 import random
 import string
 import threading
-from datetime import datetime
 
-from models import ANIMALS, HAMSTER_COLORS
+from models import ANIMALS, HAMSTER_COLORS, utcnow
 
 # ---------- Tuning ----------
 WORLD_WIDTH = 800          # the game world is 800 x 500 "units"; the browser scales it
@@ -26,10 +25,8 @@ FIRST_COUNTDOWN_SECONDS = 5  # a bit longer, so everyone's game page has time to
 COUNTDOWN_SECONDS = 3
 BREAK_SECONDS = 3          # pause between rounds to show the scores
 # Closing the lobby page and opening the game page disconnects for a moment.
-# A refresh or a laggy socket reconnect takes longer than that hop, so the
-# hamster stays in the match long enough for the same browser to claim it
-# again instead of being removed.
-DISCONNECT_GRACE_SECONDS = 60
+# A refresh does too. Longer than this means they left, so their animal is removed.
+DISCONNECT_GRACE_SECONDS = 8
 
 START_HEARTS = 3
 FAINT_SECONDS = 3
@@ -134,6 +131,9 @@ ITEM_TYPES = {
     "slipper":     {"points": 0,  "bad": True,  "weight": 5},
     "chicken":     {"points": 10, "bad": False, "weight": 0},   # only grandpa drops this
 }
+# Worked out once here, instead of on every spawn
+SPAWN_NAMES = list(ITEM_TYPES)
+SPAWN_WEIGHTS = [ITEM_TYPES[name]["weight"] for name in SPAWN_NAMES]
 
 # Hosts change these from the lobby. The numbers above are the defaults.
 # (low, high, error message shown if the host picks something outside the range)
@@ -197,13 +197,7 @@ class Hamster:
         self.hits_taken = 0
         self.best_round_score = 0
 
-        # Bot brain. Humans leave these alone.
-        self.bot_next_think = 0
-        self.bot_target_id = None
-        self.bot_mode = "idle"         # "chase", "dodge", or "idle"
-        self.bot_threat_x = None
-        self.bot_item_error = {}       # item id -> how far off this bot thinks it will land
-
+        # Position, hearts, abilities, jumping, and the bot brain all start in here.
         self.reset_for_round(0, 1)
 
     def reset_for_round(self, index, player_count):
@@ -221,7 +215,7 @@ class Hamster:
         self.ability_ready_at = 0
         self.move_lock_until = 0
         self.pouch_open_until = 0
-        self.stored = []               # item types sitting in an open cheek pouch
+        self.stored = []               # (item type, points) sitting in an open cheek pouch
         self.protected_score = 0       # pouch points already banked; faint can't take these
         self.dash_until = 0
         self.dash_dir = 1
@@ -236,12 +230,13 @@ class Hamster:
         self.bounce_vx = 0             # sideways slide while bouncing off someone's back
         self.bounces = 0               # bounces in a row
         self.just_landed = False
+        # Bot brain. Humans leave these alone.
         self.bot_jump_check_at = 0
         self.bot_next_think = 0
         self.bot_target_id = None
-        self.bot_mode = "idle"
+        self.bot_mode = "idle"         # "chase", "dodge", or "idle"
         self.bot_threat_x = None
-        self.bot_item_error = {}
+        self.bot_item_error = {}       # item id -> how far off this bot thinks it will land
 
     def is_fainted(self, now):
         return now < self.fainted_until
@@ -374,6 +369,12 @@ class Hamster:
         self.dash_speed = 0
         self.dash_grace_until = 0
 
+    def _clamp_x(self):
+        # Stay inside the kitchen. Also needed after growing: an animal pressed
+        # against a wall would otherwise poke through it until it next moved.
+        half = self.width / 2
+        self.x = max(half, min(WORLD_WIDTH - half, self.x))
+
     def catch(self, item_type, now, points=None):
         self.last_catch_at = now
         if points is None:
@@ -381,31 +382,39 @@ class Hamster:
         self.round_score += points
         self.food_caught += 1
         self.width = min(MAX_WIDTH, self.width + GROW_PER_CATCH)
+        self._clamp_x()
         if item_type == "chicken":
             self.boost_until = now + BOOST_SECONDS
 
-    def try_store(self, item_type, now):
-        """Cheek Pouch: hold a good item instead of scoring it. Returns True if it was stored."""
+    def try_store(self, item_type, now, points=None):
+        """Cheek Pouch: hold a good item instead of scoring it. Returns True if it was stored.
+
+        Points are locked in now. Banking later only adds the bonus, so a frenzy
+        that starts afterwards can't double a snack that was already caught.
+        """
         if self.animal != "hamster" or not self.pouch_is_open(now):
             return False
         if len(self.stored) >= POUCH_MAX_STORED:
             return False
-        self.stored.append(item_type)
+        if points is None:
+            points = ITEM_TYPES[item_type]["points"]
+        self.stored.append((item_type, points))
         self.last_catch_at = now
         self.food_caught += 1
         self.width = min(MAX_WIDTH, self.width + GROW_PER_CATCH)
+        self._clamp_x()
         if item_type == "chicken":
             self.boost_until = now + BOOST_SECONDS
         return True
 
-    def bank_pouch(self, point_multiplier=1):
+    def bank_pouch(self):
         """Turn stored snacks into points. Returns (count, points) or (0, 0)."""
         if not self.stored:
             self.pouch_open_until = 0
             return 0, 0
         points = 0
-        for item_type in self.stored:
-            points += (ITEM_TYPES[item_type]["points"] + POUCH_BONUS_POINTS) * point_multiplier
+        for _item_type, caught_points in self.stored:
+            points += caught_points + POUCH_BONUS_POINTS
         count = len(self.stored)
         self.stored = []
         self.pouch_open_until = 0
@@ -425,6 +434,10 @@ class Hamster:
             unprotected = max(0, self.round_score - self.protected_score)
             self.round_score -= min(FAINT_PENALTY, unprotected)
             self.hearts = START_HEARTS
+            # A faint ends a pounce and a bounce-slide. Leave the held keys
+            # alone so the player keeps walking once they get back up.
+            self.cancel_dash()
+            self.bounce_vx = 0
 
     def use_ability(self, now, room):
         """Try to use this animal's ability. Returns True if it actually fired."""
@@ -510,13 +523,26 @@ class Hamster:
             return "catch"
         return "idle"
         
-    def to_dict(self, now):
+    def roster_dict(self):
+        # Things that don't change during a match. Sent once (see Room.roster),
+        # not 20 times a second inside every "state" message.
         ability = ABILITIES.get(self.animal)
-        cooldown_left = max(0.0, self.ability_ready_at - now)
         return {
             "id": self.user_id,
             "username": self.username,
             "color": self.color,
+            "animal": self.animal,
+            "is_bot": self.is_bot,
+            "ability_name": ability["name"] if ability else "",
+            "ability_icon": ability["icon"] if ability else "",
+            "cooldown_total": ability["cooldown"] if ability else 0,
+        }
+
+    def to_dict(self, now):
+        # Only what changes from tick to tick. game.js adds the roster_dict() fields back in.
+        cooldown_left = max(0.0, self.ability_ready_at - now)
+        return {
+            "id": self.user_id,
             "x": round(self.x, 1),
             "width": self.width,
             "hearts": self.hearts,
@@ -524,10 +550,8 @@ class Hamster:
             "connected": self.connected,
             "round_score": self.round_score,
             "total_score": self.total_score,
-            "animal": self.animal,
             "pose": self.pose(now),
             "boosted": self.is_boosted(now),
-            "is_bot": self.is_bot,
             "facing": self.facing,
             "pouch_open": self.pouch_is_open(now),
             "stored": len(self.stored),
@@ -538,10 +562,7 @@ class Hamster:
             "speed": round(self.speed(now), 1),
             "locked": now < self.move_lock_until,
             "input_seq": self.last_input_seq,
-            "ability_name": ability["name"] if ability else "",
-            "ability_icon": ability["icon"] if ability else "",
             "cooldown_left": round(cooldown_left, 2),
-            "cooldown_total": ability["cooldown"] if ability else 0,
         }
 
 
@@ -566,6 +587,11 @@ class Room:
         # Humans moving from the results screen back to this same lobby. A disconnect
         # in that moment keeps their seat (and their animal) instead of removing them.
         self.holding_seats = set()
+        # User ids who clicked Rematch while someone else was still the host.
+        self.rematch_requests = set()
+        # Set when the host is removed outside the lobby, so the podium can say so.
+        self.former_host_name = None
+        self.pending_host_left = None
 
         # status: "lobby" -> "countdown" -> "playing" -> "round_break" -> ... -> "over"
         self.status = "lobby"
@@ -575,6 +601,7 @@ class Room:
         self.started_at = None
 
         self.items = []
+        self._item_index = {}   # item id -> item, rebuilt each tick for the bots
         self.next_item_id = 1
         self.next_spawn_at = 0
         self.departed = []   # usernames removed this tick because they left the match
@@ -605,11 +632,24 @@ class Room:
         return self.human_count() >= self.settings["max_players"]
 
     def add_player(self, user):
+        """Add a human, dropping one bot if that's the only open spot.
+
+        Returns the hamster, or None when the room is already full of humans.
+        """
         # Animal and color are chosen in the lobby, not copied from the profile.
-        if len(self.players) >= self.settings["max_players"]:
+        existing = self.players.get(user.id)
+        if existing is not None:
+            return existing
+        # A bot can give up its spot. Never kick one if the humans already fill
+        # the room, and never add a human past max_players.
+        while len(self.players) >= self.settings["max_players"]:
+            if self.human_count() >= self.settings["max_players"]:
+                return None
             if not self._remove_one_bot():
-                return
-        self.players[user.id] = Hamster(user.id, user.username)
+                return None
+        hamster = Hamster(user.id, user.username)
+        self.players[user.id] = hamster
+        return hamster
 
     def set_character(self, user_id, animal, color, confirm):
         """Update a lobby pick. Confirming locks that animal+color so nobody else can take it.
@@ -670,15 +710,33 @@ class Room:
         humans = [h for h in self.players.values() if not h.is_bot]
         return bool(humans) and all(h.confirmed and h.animal and h.color for h in humans)
 
+    def _replacement_host(self):
+        """The next human who should host. Someone still connected goes first."""
+        humans = [hamster for hamster in self.players.values() if not hamster.is_bot]
+        for hamster in humans:
+            if hamster.connected:
+                return hamster
+        return humans[0] if humans else None
+
     def remove_player(self, user_id):
-        self.players.pop(user_id, None)
+        hamster = self.players.pop(user_id, None)
         self.holding_seats.discard(user_id)
-        if self.host_id == user_id:
-            # Pass the host to a human. A bot never hosts.
-            for hamster in self.players.values():
-                if not hamster.is_bot:
-                    self.host_id = hamster.user_id
-                    break
+        self.rematch_requests.discard(user_id)
+        if hamster is None or self.host_id != user_id:
+            return
+        replacement = self._replacement_host()
+        if replacement is None:
+            return
+        # Pass the host to a human. A bot never hosts.
+        self.host_id = replacement.user_id
+        if self.status == "lobby":
+            return
+        self.former_host_name = hamster.username
+        if self.status == "over":
+            self.pending_host_left = {
+                "host_id": replacement.user_id,
+                "left_username": hamster.username,
+            }
 
     def apply_settings(self, data):
         """Apply a host's lobby changes. Returns an error message, or None."""
@@ -730,13 +788,17 @@ class Room:
                 "hamster_color": h.color,
                 "confirmed": h.confirmed,
                 "is_bot": h.is_bot,
+                "connected": h.connected,
             } for h in self.players.values()],
             "settings": self.settings,
         }
 
     # ---------- Match flow ----------
     def start_match(self, now):
-        self.started_at = datetime.utcnow()
+        self.started_at = utcnow()
+        # Seats held for the rematch trip are done with. Anyone still away is
+        # handled by the normal grace period in _drop_leavers from here on.
+        self.holding_seats = set()
         self.round_number = 1
         self.status = "countdown"
         self.phase_ends_at = now + self.opening_countdown()
@@ -767,6 +829,9 @@ class Room:
         self.chicken_dropped = False
         self.frenzy = False
         self.holding_seats = set()
+        self.rematch_requests = set()
+        self.former_host_name = None
+        self.pending_host_left = None
         for hamster in self.players.values():
             hamster.total_score = 0
             hamster.food_caught = 0
@@ -884,9 +949,7 @@ class Room:
             return
         # The round gets harder as time goes on: faster items, more often
         progress = min(1.0, (now - self.round_started_at) / self.settings["round_seconds"])
-        names = list(ITEM_TYPES)
-        weights = [ITEM_TYPES[n]["weight"] for n in names]
-        item_type = random.choices(names, weights=weights)[0]
+        item_type = random.choices(SPAWN_NAMES, weights=SPAWN_WEIGHTS)[0]
         x = random.uniform(ITEM_SIZE, WORLD_WIDTH - ITEM_SIZE)
         # (Food now falls from the table edge, a shorter drop, so it moves a bit slower)
         speed = random.uniform(130, 180) + 130 * progress
@@ -916,7 +979,7 @@ class Room:
                         "fainted": catcher.is_fainted(now),
                         "lost": score_before - catcher.round_score,
                     })
-                elif catcher.try_store(item.type, now):
+                elif catcher.try_store(item.type, now, self._points_for(item.type)):
                     self.events.append({
                         "type": "store", "id": catcher.user_id, "x": round(catcher.x, 1),
                         "item": item.type, "stored": len(catcher.stored),
@@ -1119,10 +1182,7 @@ class Room:
             open_until = hamster.pouch_open_until
             if not force and (open_until == 0 or now < open_until):
                 continue
-            if not force and not hamster.stored and open_until == 0:
-                continue
-            count, points = hamster.bank_pouch(
-                FRENZY_POINT_MULT if self.frenzy else 1)
+            count, points = hamster.bank_pouch()
             if count:
                 self.events.append({
                     "type": "pouch_bank", "id": hamster.user_id, "x": round(hamster.x, 1),
@@ -1194,6 +1254,9 @@ class Room:
 
     def _update_bots(self, now):
         tuning = BOT_TUNING.get(self.settings.get("bot_difficulty", "normal"), BOT_TUNING["normal"])
+        # Bots look items up by id several times a tick. Items don't change
+        # until after the bots have moved, so one lookup table covers the tick.
+        self._item_index = {item.id: item for item in self.items}
         for hamster in self.players.values():
             if not hamster.is_bot:
                 continue
@@ -1281,10 +1344,7 @@ class Room:
     def _item_by_id(self, item_id):
         if item_id is None:
             return None
-        for item in self.items:
-            if item.id == item_id:
-                return item
-        return None
+        return self._item_index.get(item_id)
 
     def _bot_choose_target(self, hamster, now, tuning):
         # Keep the current snack until it's gone or the bot can no longer get under it.
@@ -1486,6 +1546,13 @@ class Room:
         return False
 
     # ---------- Sending data ----------
+    def roster(self):
+        return [h.roster_dict() for h in self.players.values()]
+
+    def roster_key(self):
+        # Changes whenever someone joins, leaves, or switches animal/color.
+        return tuple((h.user_id, h.animal, h.color) for h in self.players.values())
+
     def state_dict(self, now):
         return {
             "status": self.status,
@@ -1500,19 +1567,31 @@ class Room:
         }
 
     def standings(self):
-        ranked = sorted(self.players.values(), key=lambda h: h.total_score, reverse=True)
-        return [{
-            "user_id": h.user_id,
-            "username": h.username,
-            "animal": h.animal,
-            "color": h.color,
-            "total_score": h.total_score,
-            "food_caught": h.food_caught,
-            "hits_taken": h.hits_taken,
-            "best_round_score": h.best_round_score,
-            "placement": place,
-            "is_bot": h.is_bot,
-        } for place, h in enumerate(ranked, start=1)]
+        # Same total score is a shared place. The tie-break only decides who is
+        # listed first (better single round, then more snacks, then fewer hits).
+        ranked = sorted(self.players.values(), key=lambda h: (
+            -h.total_score, -h.best_round_score, -h.food_caught, h.hits_taken, h.username,
+        ))
+        rows = []
+        place = 0
+        last_score = None
+        for index, h in enumerate(ranked, start=1):
+            if h.total_score != last_score:
+                place = index
+                last_score = h.total_score
+            rows.append({
+                "user_id": h.user_id,
+                "username": h.username,
+                "animal": h.animal,
+                "color": h.color,
+                "total_score": h.total_score,
+                "food_caught": h.food_caught,
+                "hits_taken": h.hits_taken,
+                "best_round_score": h.best_round_score,
+                "placement": place,
+                "is_bot": h.is_bot,
+            })
+        return rows
 
     def match_result(self):
         # The exact format Teammate B's save_match_result expects (README 7c).
@@ -1524,7 +1603,7 @@ class Room:
             "rounds": self.settings["rounds"],
             "max_players": self.settings["max_players"],
             "started_at": self.started_at,
-            "ended_at": datetime.utcnow(),
+            "ended_at": utcnow(),
             "players": [{k: p[k] for k in ("user_id", "total_score", "food_caught",
                                            "hits_taken", "best_round_score", "placement")}
                         for p in humans],

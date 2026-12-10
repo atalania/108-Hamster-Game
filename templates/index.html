@@ -3,7 +3,7 @@
 
 {% block content %}
 <section class="card hero">
-    <div class="hero-emoji">👴🍽️<br>🐹🐱🐶</div>
+    <img class="hero-art" src="{{ url_for('static', filename='assets/hero-family.png') }}" alt="Grandpa hugging a hamster, a cat, and a dog">
     <h1>Chow Down Showdown</h1>
     <p>Grandpa is sneaking scraps off the kitchen table. Hamsters, cats, and dogs
        race to catch the most snacks and dodge the forks.</p>
@@ -26,7 +26,7 @@
         <li>🐹 Hamster's Cheek Pouch stores up to 3 snacks for a few seconds, then banks them with a bonus point each.</li>
         <li>🐱 Cat's Pounce dashes toward food with a wider mouth, but you can't move for a moment after you land.</li>
         <li>🐶 Dog's Bark slows nearby animals and tugs falling snacks closer.</li>
-        <li>Each round lasts 30 seconds. Most points after all rounds wins.</li>
+        <li>Each round is 15 seconds by default (the host can change it). Most points after all rounds wins.</li>
         <li>Halfway through the last round, dinner is served: points double, food falls faster, and the music speeds up.</li>
     </ul>
 </section>

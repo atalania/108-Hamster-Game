@@ -39,7 +39,7 @@
     width: 800px;
     height: 500px;
     transform-origin: top left;
-    background: url("/static/assets/kitchen-layers/cozy-kitchen-smooth.png") 0 0 / 100% 100%;
+    background: url("/static/assets/kitchen-layers/cozy-kitchen-smooth.webp") 0 0 / 100% 100%;
     overflow: hidden;
 }
 
@@ -98,6 +98,10 @@
 /* ----- Hamsters ----- */
 .hamster {
     position: absolute;
+    /* game.js moves animals with transform: translate(...) from this corner */
+    top: 0;
+    left: 0;
+    will-change: transform;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -155,7 +159,6 @@
     font-size: 32px;
     line-height: 40px;
     text-align: center;
-    transition: transform 0.05s linear;
     z-index: 4;
 }
 
@@ -222,6 +225,10 @@
     border-radius: 14px;
     background: #e9d8c0;
     touch-action: none;
+    /* Held the whole time you run, so a long-press must not select the arrow */
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
 }
 
 .hamster-sprite,
@@ -263,11 +270,11 @@
 .grandpa {
     position: absolute;
     top: 6px;            /* fully raised: fingertips just over the table edge */
+    left: 0;             /* game.js slides him sideways with the "translate" property */
     width: 116px;
     height: 116px;
     display: none;
     z-index: 2;
-    transition: left 0.05s linear;
     transform-origin: 50% 90%;
 }
 

@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="static/assets/hero-family.png" alt="Grandpa hugging a hamster, a cat, and a dog" width="420">
+</p>
+
 # 🐹🐱🐶 Chow Down Showdown
 
 ## 1. What's the game?
@@ -46,9 +50,9 @@ Grandpa is sitting at the kitchen table, sneaking food scraps off the edge for t
 | Person | Job | Short version |
 |---|---|---|
 | **Arielle Talania** | Primary game mechanics + art | the project skeleton, the playable game (rules, art, sound, lobby events), and connecting everyone's parts at the end |
-| **Teammate A** | Accounts, security, hosting | Sign-up, login, logout, the User model, the admin page, getting the site live |
-| **Teammate B** | Pages, lobby, stats | All the regular pages, the lobby, profile, leaderboard, saving match results |
-| **Teammate C** | Extras | TBD since one of the teammates are missing in action, so currently just all around help with whatever needs to be done if everyone else is overloaded |
+| **Marcella Puducay** (Teammate A) | Accounts, security, hosting | Sign-up, login, logout, the User model, the admin page, getting the site live |
+| **Sara Filipinas** (Teammate B) | Pages, lobby, stats | All the regular pages, the lobby, profile, leaderboard, saving match results |
+| **Briana Gomez** (Teammate C) | Intensity and debuffs | Round-by-round difficulty for 3-, 4-, and 5-round matches, plus debuffs every animal can get |
 
 **Rule of thumb:** Everyone else can also contribute to the game mechanics themselves, it's not just me (Arielle) who can, so feel free to work on that as well when you're done with your parts. 
 
@@ -58,7 +62,7 @@ Grandpa is sitting at the kitchen table, sneaking food scraps off the edge for t
 
 Do these steps in order. If any step fails, copy the error message and post it in the group chat.
 
-1. **Install Python** (3.11 or newer) from python.org. On Windows, **tick "Add Python to PATH"** during install. Check that it worked by typing `python --version` in a terminal (on a Mac, use `python3` everywhere).
+1. **Install Python** (3.10 or newer) from python.org. On Windows, **tick "Add Python to PATH"** during install. Check that it worked by typing `python --version` in a terminal (on a Mac, use `python3` everywhere).
 2. **Install Git** if you don't have it (git-scm.com). Check with `git --version`.
 3. **Clone the repo.** 
    ```
@@ -172,7 +176,7 @@ As long as everyone sticks to these names, all our parts will plug together at t
 |---|---|
 | `GET /signup` and `POST /signup` | Show the sign-up page / make a new account (form fields: `username`, `password`), then log them in and redirect to `/lobby` |
 | `GET /login` and `POST /login` | Show the login page / log in, then redirect to `/lobby` |
-| `GET /logout` | Log out and redirect to `/` (already done) |
+| `POST /logout` | Log out and redirect to `/` (a POST form in the nav bar, so other sites can't log you out) |
 | `/admin` | The Flask-Admin page (admins only) |
 
 **Teammate B's routes.** Pages are rendered with Jinja templates, and the `/api/...` routes return JSON for fetch:
@@ -247,7 +251,7 @@ Each player in `room_update` has `id`, `username`, `animal`, `color`, `hamster_c
 
 Only the host should see the settings controls and the "Start" button. Compare `current_user.id` with `host_id` to know if you're the host. You can put the user id into the page with Jinja so your JavaScript can read it. The Start button stays disabled until every human has confirmed. Bots are always confirmed, and a bot never becomes the host. The first countdown of a match stays at least 5 seconds so the game page has time to load, even if the host picked a shorter countdown. Humans plus bots can't be more than `max_players`. A joining human can take a bot's spot.
 
-**Still for Teammate B:** the lobby page does not yet have host controls for `rounds` and `max_players`. The server already accepts them on `update_settings`. The comment in `templates/lobby.html` marks where those two inputs go.
+The lobby page has host controls for every setting in the table above, including `rounds` (1–5) and `max_players` (2–4). Changing one sends `update_settings`.
 
 ---
 
@@ -303,35 +307,35 @@ The `db.relationship` links are already set up, so you can use `user.match_playe
 
 Tick things off as you go so we can keep track.
 
-### 🔐 Teammate A: accounts, security, hosting
+### 🔐 Marcella Puducay (Teammate A): accounts, security, hosting
 
-- [ ] Read through the `User` model in `models.py` (it's already written) and the TODOs in `auth.py`
-- [ ] Make a Render account and get the skeleton site live. Do this early since hosting problems are much easier to fix now than on Dec 13. Create a **Web Service** with:
+- [x] Read through the `User` model in `models.py` (it's already written) and the TODOs in `auth.py`
+- [x] Make a Render account and get the skeleton site live. Do this early since hosting problems are much easier to fix now than on Dec 13. Create a **Web Service** with:
   - **Build command:** `pip install -r requirements.txt`
   - **Start command:** `gunicorn -w 1 --threads 100 app:app`
 
   Keep the `-w 1`! The game keeps rooms in the server's memory, so there must be exactly one server process.
-- [ ] On Render, create a free PostgreSQL database and put its **Internal Database URL** in the web service's **Environment** settings as `DATABASE_URL`, plus a long random `SECRET_KEY`. These go in Render's settings, **not** in GitHub
-- [ ] `/signup`: check the rules, hash the password with Flask-Bcrypt's `generate_password_hash`, save the user, log them in with Flask-Login's `login_user`
-- [ ] `/login`: find the user with `User.query.filter_by(...)`, check the password with `check_password_hash`, then `login_user`
-- [ ] Tell the group when sign-up and login work! (Flask-Login itself is already set up in `app.py`, so you only need `login_user` in your routes.)
-- [ ] `/admin` with Flask-Admin: views for User, Match, and MatchPlayer. **Hide the `password_hash` column**, and only let users with `is_admin = True` in
-- [ ] **Bonus security (pick one or both):**
+- [x] On Render, create a free PostgreSQL database and put its **Internal Database URL** in the web service's **Environment** settings as `DATABASE_URL`, plus a long random `SECRET_KEY`. These go in Render's settings, **not** in GitHub
+- [x] `/signup`: check the rules, hash the password with Flask-Bcrypt's `generate_password_hash`, save the user, log them in with Flask-Login's `login_user`
+- [x] `/login`: find the user with `User.query.filter_by(...)`, check the password with `check_password_hash`, then `login_user`
+- [x] Tell the group when sign-up and login work! (Flask-Login itself is already set up in `app.py`, so you only need `login_user` in your routes.)
+- [x] `/admin` with Flask-Admin: views for User, Match, and MatchPlayer. **Hide the `password_hash` column**, and only let users with `is_admin = True` in
+- [x] **Bonus security (pick one or both):**
   - **Brute-force protection**: after 5 wrong passwords, lock that account for 5 minutes. Add `failed_logins` and `locked_until` columns to `User`
   - Make sure no secrets are anywhere in the code (they should only be in `.env` and Render settings)
-- [ ] Test the live site with real sign-ups, on your phone too
+- [x] Test the live site with real sign-ups, on your phone too
 
-### 📄 Teammate B: pages, lobby, stats
+### 📄 Sara Filipinas (Teammate B): pages, lobby, stats
 
-- [ ] `base.html` with a nav bar, and other pages that `{% extends %}` it
-- [ ] Rough versions of all your pages (they can be ugly for now, it's fine)
-- [ ] Sign-up and login forms with the exact field names from section 7a (`username`, `password`)
-- [ ] Lobby page: create/join buttons, room code input, player list, host settings, start button
-- [ ] The lobby events in `static/js/lobby.js` already work, including the animal picker and the host controls for round length, countdown, break, faint time, and bots. Add the **rounds (1–5) and max players (2–4)** controls. They send `update_settings` (see section 7d). The server already accepts them
-- [ ] `save_match_result` in `pages.py`, tested with fake data
-- [ ] Profile page: games played, wins, total food caught, personal record (highest `best_round_score`). Animal and color are picked in the lobby, not here
-- [ ] Leaderboard page plus `GET /api/leaderboard`. Fun titles to include: 🏆 **Top Score** (highest personal record), 🍔 **Biggest Appetite** (most food caught in one match), 🛡️ **Iron Stomach** (fewest hits taken, minimum 5 games played)
-- [ ] Make the pages look nice and match the game's style 
+- [x] `base.html` with a nav bar, and other pages that `{% extends %}` it
+- [x] Rough versions of all your pages (they can be ugly for now, it's fine)
+- [x] Sign-up and login forms with the exact field names from section 7a (`username`, `password`)
+- [x] Lobby page: create/join buttons, room code input, player list, host settings, start button
+- [x] The lobby events in `static/js/lobby.js` already work, including the animal picker and the host controls for round length, countdown, break, faint time, and bots. Add the **rounds (1–5) and max players (2–4)** controls. They send `update_settings` (see section 7d). The server already accepts them
+- [x] `save_match_result` in `pages.py`, tested with fake data
+- [x] Profile page: games played, wins, total food caught, personal record (highest `best_round_score`). Animal and color are picked in the lobby, not here
+- [x] Leaderboard page plus `GET /api/leaderboard`. Fun titles to include: 🏆 **Top Score** (highest personal record), 🍔 **Biggest Appetite** (most food caught in one match), 🛡️ **Iron Stomach** (fewest hits taken, minimum 5 games played)
+- [x] Make the pages look nice and match the game's style 
 
 ### 🎮 Arielle Talania: game + art
 
@@ -348,9 +352,21 @@ Tick things off as you go so we can keep track.
 - [x] Players who leave mid-game: an 8-second grace period (so the hop from lobby to the game page doesn't kick anyone), then they're removed, the room gets a "left the game" notice, and the match is abandoned with nothing saved if no humans are left
 - [ ] Keep playtesting and tweak the numbers at the top of `game/rooms.py` if a match feels off
 
-### 🧩 Teammate C: extras
+### 🧩 Briana Gomez (Teammate C): intensity and debuffs
 
-- [ ] TBD, since one of the teammates is currently missing in action. 
+- [x] Matches can already be 1–5 rounds. The host control is on the lobby page, and `game/rooms.py` already accepts `rounds` from 1 to 5. Intensity can be hardcoded from the current round and `settings["rounds"]` in `rooms.py`.
+- [ ] Apply this curve in `game/rooms.py`. Columns are the round number. Rows are how many rounds the match has.
+
+  | Match length | Round 1 | Round 2 | Round 3 | Round 4 | Round 5 |
+  |---|---|---|---|---|---|
+  | 3 rounds | base | base | hard | | |
+  | 4 rounds | base | base | hard with a debuff | hard with a debuff | |
+  | 5 rounds | base | base | hard | hard | very hard |
+
+- [ ] **Hard:** food falls at 1.2× speed, the gap between spawns is 0.85×, and bad items are 1.5× as likely.
+- [ ] **Hard with a debuff:** the same numbers as hard, plus one debuff for that round. On the current plan this is rounds 3 and 4 of a 4-round match. Still open with the group: drop the debuff from 4-round matches and save it for round 5, so the debuff stands out more.
+- [ ] **Very hard:** food falls at 1.35× speed, the gap between spawns is 0.75×, bad items are 2× as likely, plus a debuff and the frenzy Arielle already built (double points, faster food, faster music on the last round).
+- [ ] Debuffs hit every animal, not one species. Ideas so far: **Full bellies** (everyone moves slower) and **Sticky paws** (nobody can use their ability). Add at least one more, then pick which one each debuff round uses.
 
 ---
 
@@ -371,11 +387,11 @@ Tick things off as you go so we can keep track.
 
 ## 11. The demo plan
 
-1. **Intro + pitch** (Teammate C, or whoever has the slides): what the game is, and which course topics we used.
-2. **Sign up and log in live** (A): explain password hashing and salting, plus any bonus security.
-3. **Lobby** (B): create a room, have the others join, change settings.
+1. **Intro + pitch**: what the game is, and which course topics we used.
+2. **Sign up and log in live**: explain password hashing and salting, plus any bonus security.
+3. **Lobby**: create a room, have the others join, change settings.
 4. **Play a match live** (everyone plays): explain how WebSockets keep everyone in sync.
-5. **Profile, leaderboard, and admin page** (B and A): show that the results were saved.
+5. **Profile, leaderboard, and admin page**: show that the results were saved.
 
 **Before the demo:** Open the live site about 10 minutes early. Render's free hosting "falls asleep" when nobody uses it, so it needs a minute to wake up.
 
